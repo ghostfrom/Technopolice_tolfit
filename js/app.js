@@ -58,10 +58,10 @@ const screens = {
     });
     bind("go", () => run("out", () => {
       const d = num("size", "Номінальний розмір"), hole = val("part") === "Отвір", lt = val("letter"), gr = val("grade");
-      const it = C.getIT(d, gr, db);
       const [lo, up] = hole ? C.holeDev(db, d, lt, gr) : C.shaftDev(db, d, lt, gr);
+      const it = up - lo;   // допуск = різниця відхилень (збігається з таблицею відхилень)
       return card(`Ø${g(d)}${lt}${gr}`, [
-        [`Допуск IT${gr}`, `${g(it)} мкм`],
+        [`Допуск IT${gr}`, `${g(it, 1)} мкм`],
         [hole ? "ES" : "es", `${C.fmtDev(up)} мм`], [hole ? "EI" : "ei", `${C.fmtDev(lo)} мм`],
         [hole ? "Dmax" : "dmax", `${(d + up / 1000).toFixed(3)} мм`], [hole ? "Dmin" : "dmin", `${(d + lo / 1000).toFixed(3)} мм`],
       ]);

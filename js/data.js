@@ -1,15 +1,19 @@
 // Дані: читання data/tolfit_data.xlsx (бібліотека SheetJS підключена в index.html)
 // і перетворення в об'єкт Database, який використовують калькулятори.
-import { GRADES } from "./core.js";
+import { GRADES, findRange, calcIT } from "./core.js";
 
 const ALIASES = {
   it: ["it", "допуски it"],
-  dev: ["deviations", "відхилення", "основні відхилення"],
+  dev: ["deviations", "відхилення", "основні відхилення"],   // старий «довгий» формат
   mat: ["materials", "матеріали"],
   hard: ["hardness", "твердість"],
 };
+const SKIP_SHEETS = ["readme"];
 
 const isEmpty = (v) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
+const isDash = (v) => typeof v === "string" && /^[\s—–-]*$/.test(v);
+const norm = (k) => String(k).trim().toLowerCase();
+const lowKeys = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [norm(k), v]));
 
 function num(v) {
   if (isEmpty(v)) return null;
@@ -33,32 +37,73 @@ function grade(v) {
 }
 
 export class Database {
-  constructor({ it, dev, materials, hardness, errors }) {
-    this.it = it; this.dev = dev; this.materials = materials; this.hardness = hardness; this.errors = errors;
+  constructor({ it, dev, devPairs, materials, hardness, errors }) {
+    this.it = it; this.dev = dev; this.devPairs = devPairs; this.materials = materials;
+    this.hardness = hardness; this.errors = errors;
   }
   itOverride(lo, hi, g) {
     const v = this.it.get(`${lo}|${hi}|${g}`);
     return v === undefined ? null : v;
   }
+  // Таблиці відхилень (формат «Понад / До вкл. / A9 …»): [нижнє, верхнє] у мкм або null.
+  devPair(letter, g, d) {
+    for (const p of this.devPairs) {
+      if (p.letter === letter && p.grade === g && d <= p.to && (d > p.from || (p.from === 1 && d >= 1))) {
+        return [p.lower, p.upper];
+      }
+    }
+    return null;
+  }
+  // Старий формат (лист deviations: літера, інтервал, діапазон квалітетів, es/ei).
   deviationsFor(letter, d) {
     return this.dev.filter((r) => r.letter === letter && r.to >= d && (r.from < d || (d === 1 && r.from === 1)));
   }
-  letters() { return [...new Set(this.dev.map((r) => r.letter))]; }
+  letters() { return [...new Set([...this.devPairs.map((p) => p.letter), ...this.dev.map((r) => r.letter)])]; }
   materialNames() { return this.materials.map((m) => m.name).sort(); }
   material(name) { return this.materials.find((m) => m.name === name) || null; }
   hardnessRows() { return [...this.hardness].sort((a, b) => a[0] - b[0]); }
   counts() {
-    return { it: this.it.size, dev: this.dev.length, mat: this.materials.length, hard: this.hardness.length };
+    return { it: this.it.size, dev: this.dev.length + this.devPairs.length, mat: this.materials.length, hard: this.hardness.length };
   }
 }
 
-// sheets: { "назва листа в нижньому регістрі": [ {колонка: значення}, ... ] }
+// «+295+270», «+21 0», «0-21», «-20 -41», «+7,5-7,5» -> [верхнє, нижнє] (мкм).
+// Якщо нуль «приліпився» без пробілу («+210» замість «+21 0»), розділяємо за допомогою допуску IT.
+function parsePair(raw, itValue) {
+  if (typeof raw === "number") {
+    throw new Error(`число ${raw}: потрібні два значення (верхнє і нижнє відхилення) ТЕКСТОМ, напр. +21 0. ` +
+      "Імовірно, Excel перетворив запис на формулу - задайте для клітинок текстовий формат");
+  }
+  const s = String(raw).trim().replace(/[−–]/g, "-").replace(/,/g, ".");
+  const re = /[+-]?\d+(?:\.\d+)?/g;
+  const toks = s.match(re) || [];
+  if (s.replace(re, "").replace(/[\s;/]+/g, "") !== "" || toks.length === 0) {
+    throw new Error(`не вдалося прочитати «${raw}»`);
+  }
+  let up, low;
+  if (toks.length === 2) {
+    [up, low] = toks.map(Number);
+  } else if (toks.length === 1) {
+    const v = Number(toks[0]);
+    if (!(v > 0 && Number.isInteger(v) && v % 10 === 0) || itValue == null || Math.abs(v / 10 - itValue) > 3) {
+      throw new Error(`не вдалося розділити «${raw}» на верхнє і нижнє відхилення, запишіть через пробіл (напр. +21 0)`);
+    }
+    up = v / 10; low = 0;
+  } else {
+    throw new Error(`у «${raw}» має бути рівно два значення, а знайдено ${toks.length}`);
+  }
+  if (up < low) throw new Error(`у «${raw}» верхнє відхилення менше нижнього (першим пишіть верхнє)`);
+  return [up, low];
+}
+
+// sheets: { "назва листа": [ {заголовок: значення}, ... ] } (заголовки з регістром як в Excel!)
 export function parseSheets(sheets) {
   const errors = [];
-  const pick = (key) => {
-    for (const n of ALIASES[key]) if (sheets[n]) return sheets[n];
-    return null;
-  };
+  const named = {};
+  for (const [n, rows] of Object.entries(sheets)) named[norm(n)] = rows;
+  const pickName = (key) => ALIASES[key].find((n) => named[n]);
+  const pick = (key) => { const n = pickName(key); return n ? named[n].map(lowKeys) : null; };
+  const used = new Set(["it", "mat", "hard"].map(pickName).filter(Boolean));
   const each = (rows, label, fn) => {
     const out = [];
     (rows || []).forEach((r, idx) => {
@@ -68,9 +113,9 @@ export function parseSheets(sheets) {
   };
 
   const it = new Map();
-  // Формат 1 (ваш): колонки «Понад, мм», «До вкл., мм», IT1 … IT18
+  // Формат: колонки «Понад, мм», «До вкл., мм», IT1 … IT18
   //   IT1-IT11 у мкм, IT12-IT18 у мм (переводимо в мкм); «—» або порожньо в «Понад» = 1 мм.
-  // Формат 2 (старий): size_from, size_to, grade, value_um.
+  // Старий формат: size_from, size_to, grade, value_um.
   each(pick("it"), "IT", (r) => {
     const keys = Object.keys(r);
     if ("grade" in r) {
@@ -84,7 +129,7 @@ export function parseSheets(sheets) {
     const kTo = keys.find((k) => /^(до|size_to)/.test(k));
     if (!kFrom || !kTo) throw new Error("не знайдено колонки «Понад, мм» / «До вкл., мм»");
     const rawFrom = r[kFrom];
-    const lo = isEmpty(rawFrom) || /^[—–-]+$/.test(String(rawFrom).trim()) ? 1 : needNum(rawFrom, kFrom);
+    const lo = isEmpty(rawFrom) || isDash(String(rawFrom)) ? 1 : needNum(rawFrom, kFrom);
     const hi = needNum(r[kTo], kTo);
     for (const k of keys) {
       const m = /^it\s*(01|0|[1-9]|1[0-8])$/.exec(k);
@@ -96,18 +141,93 @@ export function parseSheets(sheets) {
     }
   });
 
-  const dev = each(pick("dev"), "deviations", (r) => {
-    const letter = String(r.letter ?? "").trim();
-    const kind = String(r.kind ?? "").trim().toLowerCase();
-    if (!["ei", "es"].includes(kind)) throw new Error("kind має бути ei або es");
-    if (!letter || (letter !== letter.toLowerCase() && letter !== letter.toUpperCase())) {
-      throw new Error("літера має бути або вся велика, або вся мала");
-    }
-    return {
-      letter, from: needNum(r.size_from, "size_from"), to: needNum(r.size_to, "size_to"),
-      gmin: grade(r.grade_min), gmax: grade(r.grade_max), kind, value: needNum(r.value_um, "value_um"),
+  // Допуск IT для рядка таблиці відхилень: (значення, чи воно з Excel-таблиці IT)
+  const itFor = (hi, gr) => {
+    try {
+      const [rlo, rhi] = findRange(hi);
+      const own = it.get(`${rlo}|${rhi}|${gr}`);
+      if (own !== undefined) return [own, true];
+      const c = calcIT(rlo, rhi, gr);
+      return [c, false];
+    } catch { return [null, false]; }
+  };
+
+  // Таблиці відхилень отворів/валів: ...«Понад, мм | До вкл., мм | A9 | A10 | … | B11»
+  // Літера велика = отвір, мала = вал. Комірка = «верхнє нижнє» у мкм; порожня = не передбачено.
+  // Таблиць на аркуші може бути кілька підряд: заголовок «Понад, мм» повторюється перед кожною.
+  const devPairs = [];
+  let tablesSeen = false;
+  const parseDevTables = (rows, label) => {
+    if (!rows.length) return;
+    let kFrom = null, kTo = null, cols = [];
+    const setHeader = (labels) => {   // labels: {ключ колонки: текст заголовка}
+      kFrom = Object.keys(labels).find((k) => /^(понад|від|size_from)/i.test(labels[k])) ?? null;
+      kTo = Object.keys(labels).find((k) => /^(до(\s|,|$)|size_to)/i.test(labels[k])) ?? null;
+      cols = [];
+      for (const [k, lb] of Object.entries(labels)) {
+        if (/^[A-Za-z]{1,2}\s*\d{1,2}$/.test(lb)) tablesSeen = true;
+        const m = /^([A-Za-z]{1,2})\s*(\d{1,2})$/.exec(lb);
+        if (!m) continue;
+        const letter = m[1];
+        if (letter !== letter.toLowerCase() && letter !== letter.toUpperCase()) {
+          errors.push(`${label}: заголовок «${lb}» - літера має бути або вся велика (отвір), або вся мала (вал)`);
+          continue;
+        }
+        try { cols.push({ key: k, letter, grade: grade(m[2]), label: lb }); } catch (e) {
+          errors.push(`${label}: заголовок «${lb}» - ${e.message}`);
+        }
+      }
     };
-  });
+    setHeader(Object.fromEntries(Object.keys(rows[0]).map((k) => [k, String(k).trim()])));
+    rows.forEach((r, idx) => {
+      const rowNo = idx + 2;
+      if (kFrom && typeof r[kFrom] === "string" && /^(понад|від)/i.test(r[kFrom].trim())) {
+        setHeader(Object.fromEntries(Object.keys(r).map((k) => [k, String(r[k] ?? "").trim()])));
+        return;                                   // це новий рядок заголовка
+      }
+      if (!kFrom || !kTo || !cols.length) return;
+      let lo, hi;
+      try {
+        lo = isEmpty(r[kFrom]) || isDash(String(r[kFrom])) ? 1 : needNum(r[kFrom], "Понад, мм");
+        hi = needNum(r[kTo], "До вкл., мм");
+      } catch (e) { errors.push(`${label}, рядок ${rowNo}: ${e.message}`); return; }
+      for (const c of cols) {
+        const raw = r[c.key];
+        if (isEmpty(raw) || isDash(raw)) continue;     // значення не передбачено
+        try {
+          const [itv, exact] = itFor(hi, c.grade);
+          const [up, low] = parsePair(raw, itv);
+          if (exact && Math.abs(up - low - itv) > 0.5) {
+            errors.push(`Увага: ${label}, рядок ${rowNo}, ${c.label}: різниця відхилень ${up - low} мкм не збігається з IT${c.grade} = ${itv} мкм, перевірте значення`);
+          }
+          devPairs.push({ letter: c.letter, grade: c.grade, from: lo, to: hi, lower: low, upper: up });
+        } catch (e) { errors.push(`${label}, рядок ${rowNo}, ${c.label}: ${e.message}`); }
+      }
+    });
+  };
+
+  // Старий «довгий» формат відхилень (лист deviations із колонками letter, kind, value_um ...)
+  let dev = [];
+  for (const [rawName, rows] of Object.entries(sheets)) {
+    const n = norm(rawName);
+    if (used.has(n) || SKIP_SHEETS.includes(n) || !rows.length) continue;
+    if ("letter" in lowKeys(rows[0])) {
+      dev = dev.concat(each(rows.map(lowKeys), rawName, (r) => {
+        const letter = String(r.letter ?? "").trim();
+        const kind = String(r.kind ?? "").trim().toLowerCase();
+        if (!["ei", "es"].includes(kind)) throw new Error("kind має бути ei або es");
+        if (!letter || (letter !== letter.toLowerCase() && letter !== letter.toUpperCase())) {
+          throw new Error("літера має бути або вся велика, або вся мала");
+        }
+        return {
+          letter, from: needNum(r.size_from, "size_from"), to: needNum(r.size_to, "size_to"),
+          gmin: grade(r.grade_min), gmax: grade(r.grade_max), kind, value: needNum(r.value_um, "value_um"),
+        };
+      }));
+    } else {
+      parseDevTables(rows, rawName);
+    }
+  }
 
   const materials = each(pick("mat"), "materials", (r) => {
     const name = String(r.name ?? "").trim();
@@ -118,14 +238,14 @@ export function parseSheets(sheets) {
   const hardness = each(pick("hard"), "hardness", (r) => [num(r.hrc), num(r.hv), num(r.hb)])
     .filter((x) => x.some((v) => v !== null));
 
-  if (!pick("it") && !pick("dev") && !pick("mat") && !pick("hard")) {
-    errors.push("У файлі не знайдено листів IT / deviations / materials / hardness");
+  if (!pick("it") && !pick("mat") && !pick("hard") && !dev.length && !devPairs.length && !tablesSeen) {
+    errors.push("У файлі не знайдено жодної таблиці (IT, відхилень, materials, hardness)");
   }
-  return new Database({ it, dev: dev.filter(Boolean), materials, hardness, errors });
+  return new Database({ it, dev: dev.filter(Boolean), devPairs, materials, hardness, errors });
 }
 
 export function emptyDatabase(error) {
-  return new Database({ it: new Map(), dev: [], materials: [], hardness: [], errors: error ? [error] : [] });
+  return new Database({ it: new Map(), dev: [], devPairs: [], materials: [], hardness: [], errors: error ? [error] : [] });
 }
 
 export async function loadDatabase(url) {
@@ -137,9 +257,9 @@ export async function loadDatabase(url) {
   const wb = XLSX.read(await resp.arrayBuffer(), { type: "array" });
   const sheets = {};
   for (const name of wb.SheetNames) {
-    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: null, raw: true });
-    sheets[name.trim().toLowerCase()] = rows.map((r) =>
-      Object.fromEntries(Object.entries(r).map(([k, v]) => [k.trim().toLowerCase(), v])));
+    // Заголовки лишаємо як є: регістр літери (A9 / a9) визначає отвір чи вал.
+    sheets[name.trim()] = XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: null, raw: true })
+      .map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.trim(), v])));
   }
   return parseSheets(sheets);
 }

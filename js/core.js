@@ -82,29 +82,34 @@ function lookupDev(db, d, letter, grade) {
   return null;
 }
 
-function devFromDb(db, d, letter, grade, it) {
+// Старий формат: основне відхилення з листа deviations + допуск IT.
+function devFromDb(db, d, letter, grade) {
   const f = lookupDev(db, d, letter, grade);
   if (!f) {
-    throw new Error(`У базі немає основного відхилення ${letter}${grade} для ${d} мм. Додайте його на листі 'deviations' в Excel.`);
+    throw new Error(`Для Ø${d} мм значення ${letter}${grade} відсутнє в таблицях (не передбачено стандартом або не заповнене в Excel).`);
   }
+  const it = getIT(d, grade, db);
   const [kind, v] = f;
   return kind === "ei" ? [v, v + it] : [v - it, v];
 }
 
+// Спершу таблиця з Excel (готові [нижнє, верхнє]), потім формули для H/JS і старий формат.
 // Повертає [EI, ES] у мкм для отвору.
 export function holeDev(db, d, letter, grade) {
-  const it = getIT(d, grade, db);
-  if (letter === "H") return [0, it];
-  if (letter === "JS") return [-it / 2, it / 2];
-  return devFromDb(db, d, letter, grade, it);
+  const t = db.devPair(letter, grade, d);
+  if (t) return t;
+  if (letter === "H") return [0, getIT(d, grade, db)];
+  if (letter === "JS") { const it = getIT(d, grade, db); return [-it / 2, it / 2]; }
+  return devFromDb(db, d, letter, grade);
 }
 
 // Повертає [ei, es] у мкм для вала.
 export function shaftDev(db, d, letter, grade) {
-  const it = getIT(d, grade, db);
-  if (letter === "h") return [-it, 0];
-  if (letter === "js") return [-it / 2, it / 2];
-  return devFromDb(db, d, letter, grade, it);
+  const t = db.devPair(letter, grade, d);
+  if (t) return t;
+  if (letter === "h") return [-getIT(d, grade, db), 0];
+  if (letter === "js") { const it = getIT(d, grade, db); return [-it / 2, it / 2]; }
+  return devFromDb(db, d, letter, grade);
 }
 
 export function calcFit(d, EI, ES, ei, es) {
