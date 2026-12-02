@@ -68,11 +68,32 @@ export function parseSheets(sheets) {
   };
 
   const it = new Map();
+  // Формат 1 (ваш): колонки «Понад, мм», «До вкл., мм», IT1 … IT18
+  //   IT1-IT11 у мкм, IT12-IT18 у мм (переводимо в мкм); «—» або порожньо в «Понад» = 1 мм.
+  // Формат 2 (старий): size_from, size_to, grade, value_um.
   each(pick("it"), "IT", (r) => {
-    const lo = needNum(r.size_from, "size_from"), hi = needNum(r.size_to, "size_to");
-    const g = grade(r.grade);
-    if (!g) throw new Error("порожній квалітет");
-    it.set(`${lo}|${hi}|${g}`, needNum(r.value_um, "value_um"));
+    const keys = Object.keys(r);
+    if ("grade" in r) {
+      const lo = needNum(r.size_from, "size_from"), hi = needNum(r.size_to, "size_to");
+      const gr = grade(r.grade);
+      if (!gr) throw new Error("порожній квалітет");
+      it.set(`${lo}|${hi}|${gr}`, needNum(r.value_um, "value_um"));
+      return;
+    }
+    const kFrom = keys.find((k) => /^(понад|від|size_from)/.test(k));
+    const kTo = keys.find((k) => /^(до|size_to)/.test(k));
+    if (!kFrom || !kTo) throw new Error("не знайдено колонки «Понад, мм» / «До вкл., мм»");
+    const rawFrom = r[kFrom];
+    const lo = isEmpty(rawFrom) || /^[—–-]+$/.test(String(rawFrom).trim()) ? 1 : needNum(rawFrom, kFrom);
+    const hi = needNum(r[kTo], kTo);
+    for (const k of keys) {
+      const m = /^it\s*(01|0|[1-9]|1[0-8])$/.exec(k);
+      if (!m || isEmpty(r[k])) continue;
+      const gr = m[1];
+      let v = needNum(r[k], k);
+      if (parseInt(gr, 10) >= 12) v = Math.round(v * 1000 * 1000) / 1000; // мм -> мкм
+      it.set(`${lo}|${hi}|${gr}`, v);
+    }
   });
 
   const dev = each(pick("dev"), "deviations", (r) => {
