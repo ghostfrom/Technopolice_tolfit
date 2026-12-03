@@ -5,14 +5,14 @@ import { loadDatabase, emptyDatabase } from "./data.js";
 // ===================== НАЛАШТУВАННЯ (змінюйте тут) =====================
 const APP_NAME = "ТолФіт";
 const DATA_URL = "data/tolfit_data.xlsx";
-// Плитки: [ключ, назва, значок (емодзі)]
+// Картки на головній: [ключ, назва, короткий опис]
 const CALCS = [
-  ["tol", "Допуск розміру", "📏"],
-  ["fit", "Посадки", "🔩"],
-  ["it", "Допуски IT", "📶"],
-  ["cut", "Режими різання", "⚙️"],
-  ["hard", "Твердість HV · HRC · HB", "💎"],
-  ["cnc", "Фаски та радіуси ЧПК", "📐"],
+  ["tol", "Допуск розміру", "Граничні відхилення отвору чи вала за полем допуску та квалітетом."],
+  ["fit", "Посадки", "Зазори й натяги, тип посадки та граничні розміри отвору і вала."],
+  ["it", "Допуски IT", "Стандартні допуски IT01–IT18 для будь-якого розміру до 3150 мм."],
+  ["cut", "Режими різання", "Обороти, подача, основний час і потужність: точіння, фрезерування, свердління."],
+  ["hard", "Твердість HV · HRC · HB", "Перетворення між шкалами твердості та таблиця відповідності."],
+  ["cnc", "Фаски та радіуси ЧПК", "Координати, I/K та фрагмент програми G01/G02/G03 для токарки."],
 ];
 // ========================================================================
 
@@ -237,15 +237,36 @@ const screens = {
 
 // ---------- навігація (адреса виду #tol, щоб працювала кнопка «Назад» браузера) ----------
 function home() {
+  document.body.dataset.page = "home";
   titleEl.textContent = APP_NAME; backBtn.hidden = true;
-  app.innerHTML = `<p class="muted">Оберіть калькулятор</p><div class="grid">${
-    CALCS.map(([k, t, i]) => `<button class="tile" data-k="${k}"><span class="ico">${i}</span>${t}</button>`).join("")}</div>`;
-  app.querySelectorAll(".tile").forEach((b) => b.addEventListener("click", () => { location.hash = b.dataset.k; }));
+  const n = db.counts();
+  const stats = [[CALCS.length, "калькуляторів"], [n.dev, "значень відхилень у таблицях"],
+    [n.it, "значень допусків IT у таблицях"], [n.mat, "матеріалів для режимів різання"]];
+  app.innerHTML = `
+    <section class="hero">
+      <p class="eyebrow">Допуски · Посадки · Режими різання</p>
+      <h1 class="hero-title">Точні розрахунки для <em>механообробки</em></h1>
+      <p class="hero-sub">Допуски й посадки, режими різання, твердість і фаски для токарки ЧПК. Усі таблиці беруться з вашого Excel-файлу.</p>
+      <a class="btn cta" href="#calcs" id="cta">Обрати калькулятор</a>
+      <ol class="steps">
+        <li class="step"><b>01</b><span>Оберіть калькулятор</span></li>
+        <li class="step"><b>02</b><span>Введіть параметри</span></li>
+        <li class="step"><b>03</b><span>Отримайте результат</span></li>
+      </ol>
+    </section>
+    <div class="stats">${stats.map(([v, l]) => `<div class="stat"><span class="stat-num">${v}</span><span class="stat-label">${l}</span></div>`).join("")}</div>
+    <h2 class="section-title" id="calcs">Наші <em>калькулятори</em></h2>
+    <div class="cards">${CALCS.map(([k, t, d], i) =>
+      `<button class="dcard" data-k="${k}"><span class="num">${String(i + 1).padStart(2, "0")}</span><h3>${t}</h3><p>${d}</p><span class="go">Відкрити →</span></button>`).join("")}</div>`;
+  app.querySelectorAll(".dcard").forEach((b) => b.addEventListener("click", () => { location.hash = b.dataset.k; }));
+  // «#calcs» - це не калькулятор, а якір на сторінці: прокручуємо вручну, не чіпаючи адресу
+  $("#cta").addEventListener("click", (e) => { e.preventDefault(); $("#calcs").scrollIntoView({ behavior: "smooth" }); });
 }
 
 function route() {
   const key = location.hash.slice(1), c = CALCS.find((x) => x[0] === key);
-  if (!c) return home();
+  if (!c) { window.scrollTo(0, 0); return home(); }
+  document.body.dataset.page = "calc";
   titleEl.textContent = c[1]; backBtn.hidden = false;
   screens[key]();
   window.scrollTo(0, 0);
@@ -256,10 +277,10 @@ window.addEventListener("hashchange", route);
 
 // ---------- тема ----------
 const root = document.documentElement;
+root.dataset.theme = "dark";   // за замовчуванням темна тема
 try { const t = localStorage.getItem("theme"); if (t) root.dataset.theme = t; } catch { /* ігноруємо */ }
 $("#theme").addEventListener("click", () => {
-  const dark = root.dataset.theme === "dark" || (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-  root.dataset.theme = dark ? "light" : "dark";
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
   try { localStorage.setItem("theme", root.dataset.theme); } catch { /* ігноруємо */ }
 });
 

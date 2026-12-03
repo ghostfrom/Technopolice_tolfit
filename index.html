@@ -3,22 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#181716">
   <title>ТолФіт — калькулятори для механообробки</title>
   <meta name="description" content="Допуски і посадки, допуски IT, режими різання, твердість HV/HRC/HB, фаски й радіуси для токарки ЧПК">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap">
   <link rel="stylesheet" href="css/style.css">
   <!-- Бібліотека для читання Excel (SheetJS). Потрібен інтернет під час відкриття сайту. -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
-<body>
+<body data-page="home">
   <header class="topbar">
-    <button id="back" class="icon-btn" aria-label="Назад" hidden>←</button>
-    <h1 id="title">ТолФіт</h1>
-    <button id="theme" class="icon-btn" aria-label="Змінити тему">🌓</button>
+    <div class="topbar-in">
+      <button id="back" class="icon-btn" aria-label="Назад" hidden>←</button>
+      <a class="brand" href="#" aria-label="На головну">
+        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="12" fill="currentColor"/><path d="M16 44V20m0 0h10M32 44V20m0 24h16M48 20v24" fill="none" stroke="var(--accent-text)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span id="title" class="brand-name">ТолФіт</span>
+      </a>
+      <button id="theme" class="icon-btn" aria-label="Змінити тему" title="Світла / темна тема">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 3a9 9 0 1 0 0 18V3z"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      </button>
+    </div>
   </header>
 
   <div id="notice" class="notice" hidden></div>
   <main id="app" class="container"><p>Завантаження…</p></main>
+
+  <footer class="footer">
+    <div class="footer-in">
+      <div><strong>ТолФіт</strong><br><span class="muted small">Калькулятори допусків, посадок і режимів різання для механообробки.</span></div>
+      <div class="muted small">Таблиці даних: <code>data/tolfit_data.xlsx</code><br>Розрахунки орієнтовні: для відповідальних випадків звіряйте зі стандартом.</div>
+    </div>
+  </footer>
 
   <script type="module" src="js/app.js"></script>
   <noscript>Для роботи калькуляторів потрібен JavaScript.</noscript>
