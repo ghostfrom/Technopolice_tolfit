@@ -17,7 +17,8 @@ const lowKeys = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [nor
 
 function num(v) {
   if (isEmpty(v)) return null;
-  const x = typeof v === "number" ? v : Number(String(v).trim().replace(",", ".").replace("+", ""));
+  // Прибираємо будь-які пробіли (звичайні, нерозривні, вузькі), напр. «1 000» → 1000.
+  const x = typeof v === "number" ? v : Number(String(v).replace(/[\s   ]+/g, "").replace(",", ".").replace("+", ""));
   if (Number.isNaN(x)) throw new Error(`'${v}' - не число`);
   return x;
 }
