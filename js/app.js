@@ -3,7 +3,7 @@ import * as C from "./core.js";
 import { loadDatabase, emptyDatabase } from "./data.js";
 
 // ===================== НАЛАШТУВАННЯ (змінюйте тут) =====================
-const APP_NAME = "ТолФіт";
+const APP_NAME = "ТолФіт-Технополіс";
 const DATA_URL = "data/tolfit_data.xlsx";
 // Картки на головній: [ключ, назва, короткий опис]
 const CALCS = [
