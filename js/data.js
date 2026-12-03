@@ -1,6 +1,6 @@
 // Дані: читання data/tolfit_data.xlsx (бібліотека SheetJS підключена в index.html)
 // і перетворення в об'єкт Database, який використовують калькулятори.
-import { GRADES, findRange, calcIT } from "./core.js";
+import { GRADES, HOLE_LETTERS, SHAFT_LETTERS, findRange, calcIT } from "./core.js";
 
 const ALIASES = {
   it: ["it", "допуски it"],
@@ -58,7 +58,48 @@ export class Database {
   deviationsFor(letter, d) {
     return this.dev.filter((r) => r.letter === letter && r.to >= d && (r.from < d || (d === 1 && r.from === 1)));
   }
-  letters() { return [...new Set([...this.devPairs.map((p) => p.letter), ...this.dev.map((r) => r.letter)])]; }
+  // ---- довідники для випадних списків (усе береться з Excel) ----
+  // H, JS (отвір) і h, js (вал) рахуються за формулами: доступні завжди і для всіх квалітетів.
+  isFormulaLetter(l) { return ["H", "JS", "h", "js"].includes(l); }
+  // Літери полів допуску, знайдені в Excel (+ H/JS або h/js), у стандартному порядку.
+  letterList(hole) {
+    const set = new Set([...this.devPairs.map((p) => p.letter), ...this.dev.map((r) => r.letter)]);
+    for (const l of hole ? ["H", "JS"] : ["h", "js"]) set.add(l);
+    const base = hole ? HOLE_LETTERS : SHAFT_LETTERS;
+    const rank = (l) => { const i = base.indexOf(l); return i < 0 ? 1000 : i; };
+    return [...set].filter((l) => (hole ? l === l.toUpperCase() : l === l.toLowerCase()))
+      .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  }
+  // Квалітети, для яких в Excel є значення для цієї літери.
+  gradesFor(letter) {
+    if (this.isFormulaLetter(letter)) return [...GRADES];
+    const s = new Set(this.devPairs.filter((p) => p.letter === letter).map((p) => p.grade));
+    for (const r of this.dev) {
+      if (r.letter !== letter) continue;
+      const lo = r.gmin ? GRADES.indexOf(r.gmin) : 0, hi = r.gmax ? GRADES.indexOf(r.gmax) : GRADES.length - 1;
+      GRADES.slice(lo, hi + 1).forEach((g) => s.add(g));
+    }
+    return GRADES.filter((g) => s.has(g));
+  }
+  // Інтервали розмірів [від, до], для яких є значення (суміжні інтервали склеєні).
+  sizeRanges(letter, g) {
+    if (this.isFormulaLetter(letter)) return [[1, 3150]];
+    const gi = GRADES.indexOf(g);
+    const rs = this.devPairs.filter((p) => p.letter === letter && p.grade === g).map((p) => [p.from, p.to]);
+    for (const r of this.dev) {
+      if (r.letter !== letter) continue;
+      const lo = r.gmin ? GRADES.indexOf(r.gmin) : 0, hi = r.gmax ? GRADES.indexOf(r.gmax) : GRADES.length - 1;
+      if (gi >= lo && gi <= hi) rs.push([r.from, r.to]);
+    }
+    rs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const merged = [];
+    for (const [a, b] of rs) {
+      const last = merged[merged.length - 1];
+      if (last && a <= last[1]) last[1] = Math.max(last[1], b); else merged.push([a, b]);
+    }
+    return merged;
+  }
+  fmtRanges(rs) { return rs.map(([a, b]) => `${a}–${b}`).join(", "); }
   materialNames() { return this.materials.map((m) => m.name).sort(); }
   material(name) { return this.materials.find((m) => m.name === name) || null; }
   hardnessRows() { return [...this.hardness].sort((a, b) => a[0] - b[0]); }
@@ -85,7 +126,7 @@ function parsePair(raw, itValue) {
     [up, low] = toks.map(Number);
   } else if (toks.length === 1) {
     const v = Number(toks[0]);
-    if (!(v > 0 && Number.isInteger(v) && v % 10 === 0) || itValue == null || Math.abs(v / 10 - itValue) > 3) {
+    if (!(v > 0 && Number.isInteger(v) && v % 10 === 0) || itValue == null || Math.abs(v / 10 - itValue) > Math.max(3, 0.05 * itValue)) {
       throw new Error(`не вдалося розділити «${raw}» на верхнє і нижнє відхилення, запишіть через пробіл (напр. +21 0)`);
     }
     up = v / 10; low = 0;
@@ -141,15 +182,14 @@ export function parseSheets(sheets) {
     }
   });
 
-  // Допуск IT для рядка таблиці відхилень: (значення, чи воно з Excel-таблиці IT)
+  // Допуск IT для розміру hi (мм): потрібен ЛИШЕ щоб розділити «приліплений» нуль (+210 → +21 0).
+  // Ніяких перевірок відхилень проти таблиці IT не робиться - таблиці відхилень вважаються еталоном.
   const itFor = (hi, gr) => {
     try {
       const [rlo, rhi] = findRange(hi);
       const own = it.get(`${rlo}|${rhi}|${gr}`);
-      if (own !== undefined) return [own, true];
-      const c = calcIT(rlo, rhi, gr);
-      return [c, false];
-    } catch { return [null, false]; }
+      return own !== undefined ? own : calcIT(rlo, rhi, gr);
+    } catch { return null; }
   };
 
   // Таблиці відхилень отворів/валів: ...«Понад, мм | До вкл., мм | A9 | A10 | … | B11»
@@ -195,11 +235,7 @@ export function parseSheets(sheets) {
         const raw = r[c.key];
         if (isEmpty(raw) || isDash(raw)) continue;     // значення не передбачено
         try {
-          const [itv, exact] = itFor(hi, c.grade);
-          const [up, low] = parsePair(raw, itv);
-          if (exact && Math.abs(up - low - itv) > 0.5) {
-            errors.push(`Увага: ${label}, рядок ${rowNo}, ${c.label}: різниця відхилень ${up - low} мкм не збігається з IT${c.grade} = ${itv} мкм, перевірте значення`);
-          }
+          const [up, low] = parsePair(raw, itFor(hi, c.grade));
           devPairs.push({ letter: c.letter, grade: c.grade, from: lo, to: hi, lower: low, upper: up });
         } catch (e) { errors.push(`${label}, рядок ${rowNo}, ${c.label}: ${e.message}`); }
       }

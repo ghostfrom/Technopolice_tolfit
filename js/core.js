@@ -82,12 +82,23 @@ function lookupDev(db, d, letter, grade) {
   return null;
 }
 
+// Повідомлення, коли в таблицях немає значення: підказує, що саме доступне.
+export function missingDevMessage(db, d, letter, grade) {
+  const rs = db.sizeRanges(letter, grade);
+  if (rs.length) {
+    return `Для ${letter}${grade} немає значення для Ø${d} мм. Доступні розміри: ${db.fmtRanges(rs)} мм.`;
+  }
+  const gs = db.gradesFor(letter);
+  if (gs.length) {
+    return `Квалітет ${grade} для поля ${letter} відсутній у таблицях. Доступні квалітети для ${letter}: ${gs.join(", ")}.`;
+  }
+  return `Поле допуску ${letter} відсутнє в таблицях Excel.`;
+}
+
 // Старий формат: основне відхилення з листа deviations + допуск IT.
 function devFromDb(db, d, letter, grade) {
   const f = lookupDev(db, d, letter, grade);
-  if (!f) {
-    throw new Error(`Для Ø${d} мм значення ${letter}${grade} відсутнє в таблицях (не передбачено стандартом або не заповнене в Excel).`);
-  }
+  if (!f) throw new Error(missingDevMessage(db, d, letter, grade));
   const it = getIT(d, grade, db);
   const [kind, v] = f;
   return kind === "ei" ? [v, v + it] : [v - it, v];

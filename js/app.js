@@ -41,21 +41,38 @@ function run(outId, fn) {
   const out = $("#" + outId);
   try { out.innerHTML = fn(); } catch (e) { out.innerHTML = `<div class="error">${esc(e.message)}</div>`; }
 }
-const holeLetters = () => [...C.HOLE_LETTERS, ...db.letters().filter((l) => l === l.toUpperCase() && !C.HOLE_LETTERS.includes(l)).sort()];
-const shaftLetters = () => [...C.SHAFT_LETTERS, ...db.letters().filter((l) => l === l.toLowerCase() && !C.SHAFT_LETTERS.includes(l)).sort()];
+// Літери, квалітети й доступні розміри беруться з Excel (див. Database у data.js).
+const holeLetters = () => db.letterList(true);
+const shaftLetters = () => db.letterList(false);
+// <option> квалітетів для літери: лише ті, що є в Excel; поточний лишається, якщо доступний.
+const gradeOpts = (letter, cur) => {
+  const gs = db.gradesFor(letter);
+  return opts(gs, gs.includes(cur) ? cur : gs.includes("7") ? "7" : gs[0]);
+};
+const availText = (letter, grade) => {
+  const rs = db.sizeRanges(letter, grade);
+  return rs.length ? `Для ${letter}${grade} доступні розміри: ${db.fmtRanges(rs)} мм` : `Для ${letter}${grade} немає значень у таблицях`;
+};
 const bind = (id, fn) => $("#" + id).addEventListener("click", fn);
 
 // ---------- екрани калькуляторів ----------
 const screens = {
   tol() {
     app.innerHTML = `
-      <div class="form">${sel("part", "Деталь", ["Отвір", "Вал"], "Отвір")}${sel("letter", "Поле допуску", holeLetters(), "H")}${sel("grade", "Квалітет", C.GRADES, "7")}</div>
+      <div class="form">${sel("part", "Деталь", ["Отвір", "Вал"], "Отвір")}${sel("letter", "Поле допуску", holeLetters(), "H")}${sel("grade", "Квалітет", db.gradesFor("H"), "7")}</div>
+      <p class="muted small" id="avail"></p>
       <div class="form">${inp("size", "Номінальний розмір", "30", "мм")}</div>
       <button class="btn" id="go">Розрахувати</button><div id="out"></div>`;
+    const hint = () => { $("#avail").textContent = availText(val("letter"), val("grade")); };
+    const refreshGrades = () => { $("#grade").innerHTML = gradeOpts(val("letter"), val("grade")); hint(); };
     $("#part").addEventListener("change", () => {
       const hole = val("part") === "Отвір";
       $("#letter").innerHTML = opts(hole ? holeLetters() : shaftLetters(), hole ? "H" : "h");
+      refreshGrades();
     });
+    $("#letter").addEventListener("change", refreshGrades);
+    $("#grade").addEventListener("change", hint);
+    hint();
     bind("go", () => run("out", () => {
       const d = num("size", "Номінальний розмір"), hole = val("part") === "Отвір", lt = val("letter"), gr = val("grade");
       const [lo, up] = hole ? C.holeDev(db, d, lt, gr) : C.shaftDev(db, d, lt, gr);
@@ -69,11 +86,21 @@ const screens = {
   },
 
   fit() {
+    const sl0 = shaftLetters().includes("f") ? "f" : shaftLetters()[0];   // вал за замовчуванням
     app.innerHTML = `
       <div class="form">${inp("size", "Номінальний розмір", "30", "мм")}</div>
-      <div class="form">${sel("hl", "Отвір", holeLetters(), "H")}${sel("hg", "Квалітет отвору", C.GRADES, "7")}</div>
-      <div class="form">${sel("sl", "Вал", shaftLetters(), "f")}${sel("sg", "Квалітет вала", C.GRADES, "7")}</div>
+      <div class="form">${sel("hl", "Отвір", holeLetters(), "H")}${sel("hg", "Квалітет отвору", db.gradesFor("H"), "7")}</div>
+      <p class="muted small" id="availH"></p>
+      <div class="form">${sel("sl", "Вал", shaftLetters(), sl0)}${sel("sg", "Квалітет вала", db.gradesFor(sl0), "7")}</div>
+      <p class="muted small" id="availS"></p>
       <button class="btn" id="go">Розрахувати</button><div id="out"></div>`;
+    const hintH = () => { $("#availH").textContent = availText(val("hl"), val("hg")); };
+    const hintS = () => { $("#availS").textContent = availText(val("sl"), val("sg")); };
+    $("#hl").addEventListener("change", () => { $("#hg").innerHTML = gradeOpts(val("hl"), val("hg")); hintH(); });
+    $("#sl").addEventListener("change", () => { $("#sg").innerHTML = gradeOpts(val("sl"), val("sg")); hintS(); });
+    $("#hg").addEventListener("change", hintH);
+    $("#sg").addEventListener("change", hintS);
+    hintH(); hintS();
     bind("go", () => run("out", () => {
       const d = num("size", "Номінальний розмір");
       const [EI, ES] = C.holeDev(db, d, val("hl"), val("hg")), [ei, es] = C.shaftDev(db, d, val("sl"), val("sg"));
