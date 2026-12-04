@@ -5,19 +5,20 @@ import { loadDatabase, emptyDatabase } from "./data.js";
 // ===================== НАЛАШТУВАННЯ (змінюйте тут) =====================
 const APP_NAME = "ТолФіт-Технополіс";
 const DATA_URL = "data/tolfit_data.xlsx";
-// Картки на головній: [ключ, назва, короткий опис]
+// Калькулятори: [ключ, назва, опис, теги-«пілюлі»]
 const CALCS = [
-  ["tol", "Допуск розміру", "Граничні відхилення отвору чи вала за полем допуску та квалітетом."],
-  ["fit", "Посадки", "Зазори й натяги, тип посадки та граничні розміри отвору і вала."],
-  ["it", "Допуски IT", "Стандартні допуски IT01–IT18 для будь-якого розміру до 3150 мм."],
-  ["cut", "Режими різання", "Обороти, подача, основний час і потужність: точіння, фрезерування, свердління."],
-  ["hard", "Твердість HV · HRC · HB", "Перетворення між шкалами твердості та таблиця відповідності."],
-  ["cnc", "Фаски та радіуси ЧПК", "Координати, I/K та фрагмент програми G01/G02/G03 для токарки."],
+  ["tol", "Допуск розміру", "Граничні відхилення отвору чи вала за полем допуску та квалітетом.", ["ES · EI", "Dmax · Dmin"]],
+  ["fit", "Посадки", "Зазори й натяги, тип посадки та граничні розміри отвору і вала.", ["Із зазором", "З натягом", "Перехідна"]],
+  ["it", "Допуски IT", "Стандартні допуски IT01–IT18 для будь-якого розміру до 3150 мм.", ["IT01–IT18", "до 3150 мм"]],
+  ["cut", "Режими різання", "Обороти, подача, основний час і потужність для обробки на верстатах.", ["Точіння", "Фрезерування", "Свердління"]],
+  ["hard", "Твердість HV · HRC · HB", "Перетворення між шкалами твердості та таблиця відповідності.", ["HV", "HRC", "HB"]],
+  ["cnc", "Фаски та радіуси ЧПК", "Координати, I/K та фрагмент програми G01/G02/G03 для токарки.", ["Фаска", "Радіус", "G02 / G03"]],
 ];
 // ========================================================================
 
 const $ = (s) => document.querySelector(s);
-const app = $("#app"), titleEl = $("#title"), backBtn = $("#back");
+const mainEl = $("#app"), backBtn = $("#back"), pill = $("#pill");
+let app = mainEl;   // куди малює поточний екран (на сторінці калькулятора - його блок)
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const g = (x, d = 3) => String(+Number(x).toFixed(d)); // число без зайвих нулів
 let db = emptyDatabase();
@@ -235,49 +236,137 @@ const screens = {
   },
 };
 
-// ---------- навігація (адреса виду #tol, щоб працювала кнопка «Назад» браузера) ----------
+// ---------- головна сторінка ----------
+const STEPS = [
+  ["Оберіть калькулятор", "Допуски, посадки, IT, режими різання, твердість або фаски для ЧПК.", "grid"],
+  ["Введіть параметри", "Розмір, поле допуску й квалітет або режими обробки: списки беруться з вашого Excel.", "sliders"],
+  ["Отримайте результат", "Відхилення, зазори й натяги, обороти, час і фрагмент програми для верстата.", "check"],
+];
+const STEP_ICONS = {
+  grid: '<rect x="55" y="60" width="13" height="13" rx="2"/><rect x="72" y="60" width="13" height="13" rx="2"/><rect x="55" y="77" width="13" height="13" rx="2"/><rect x="72" y="77" width="13" height="13" rx="2"/>',
+  sliders: '<path d="M54 64h32M54 75h32M54 86h32"/><circle cx="62" cy="64" r="3.2"/><circle cx="77" cy="75" r="3.2"/><circle cx="66" cy="86" r="3.2"/>',
+  check: '<circle cx="70" cy="75" r="16"/><path d="M62.5 75.5L68 81l10-12"/>',
+};
+const stepSvg = (icon, first, last) => `<div class="s-col">
+  <i class="cl${first ? " off" : ""}"></i>
+  <svg class="s-ico" viewBox="0 0 140 140" aria-hidden="true">
+    <circle class="s-dash" cx="70" cy="70" r="64"/><circle class="s-ring" cx="70" cy="70" r="52"/>
+    <circle class="s-dot" cx="70" cy="6" r="2.6"/><circle class="s-dot" cx="70" cy="134" r="2.6"/><circle class="s-dot" cx="6" cy="70" r="2.6"/><circle class="s-dot" cx="134" cy="70" r="2.6"/>
+    <g class="s-icon" transform="translate(0 -5)">${STEP_ICONS[icon]}</g></svg>
+  <i class="cl${last ? " off" : ""}"></i></div>`;
+
+// Кнопки-«пілюлі» під заголовком на головній: [калькулятор, підпис]
+const HERO_TAGS = [["tol", "Допуски"], ["fit", "Посадки"], ["cut", "Режими різання"], ["hard", "Твердість"], ["cnc", "Фаски ЧПК"]];
+const two = (i) => String(i + 1).padStart(2, "0");
+
+function buildRuler() {
+  const r = $("#ruler");
+  if (!r) return;
+  const step = 240, n = Math.ceil(innerWidth / step) + 1;
+  r.innerHTML = Array.from({ length: n }, (_, k) => k ? `<span style="left:${k * step}px">${k * 50}</span>` : "").join("");
+}
+
 function home() {
   document.body.dataset.page = "home";
-  titleEl.textContent = APP_NAME; backBtn.hidden = true;
+  backBtn.hidden = true;
+  app = mainEl;
   const n = db.counts();
-  const stats = [[CALCS.length, "калькуляторів"], [n.dev, "значень відхилень у таблицях"],
-    [n.it, "значень допусків IT у таблицях"], [n.mat, "матеріалів для режимів різання"]];
-  app.innerHTML = `
+  const stats = [[CALCS.length, "калькуляторів"], [n.dev, "значень відхилень"], [n.it, "значень допусків IT"], [n.mat, "матеріалів різання"]];
+  mainEl.innerHTML = `
     <section class="hero">
-      <p class="eyebrow">Допуски · Посадки · Режими різання</p>
-      <h1 class="hero-title">Точні розрахунки для <em>механообробки</em></h1>
-      <p class="hero-sub">Допуски й посадки, режими різання, твердість і фаски для токарки ЧПК. Усі таблиці беруться з вашого Excel-файлу.</p>
-      <a class="btn cta" href="#calcs" id="cta">Обрати калькулятор</a>
-      <ol class="steps">
-        <li class="step"><b>01</b><span>Оберіть калькулятор</span></li>
-        <li class="step"><b>02</b><span>Введіть параметри</span></li>
-        <li class="step"><b>03</b><span>Отримайте результат</span></li>
-      </ol>
+      <div class="hero-bg"></div>
+      <div class="wrap hero-in">
+        <div>
+          <h1 class="hero-title">Точні <span class="dim">розрахунки допусків і режимів</span> для металообробки</h1>
+          <div class="tags">${HERO_TAGS.map(([k, t]) => `<a href="#${k}">${t}</a>`).join("")}</div>
+          <p class="hero-sub">для технологів, конструкторів і верстатників</p>
+        </div>
+        <ol class="steps brk" id="how">
+          ${STEPS.map(([t, d, ic], i) => `<li class="step">${stepSvg(ic, i === 0, i === STEPS.length - 1)}
+            <div><div class="sn">${two(i)}</div><h3 class="s-title">${t}</h3><p class="s-text">${d}</p></div></li>`).join("")}
+        </ol>
+      </div>
+      <div class="ruler" id="ruler"></div>
     </section>
-    <div class="stats">${stats.map(([v, l]) => `<div class="stat"><span class="stat-num">${v}</span><span class="stat-label">${l}</span></div>`).join("")}</div>
-    <h2 class="section-title" id="calcs">Наші <em>калькулятори</em></h2>
-    <div class="cards">${CALCS.map(([k, t, d], i) =>
-      `<button class="dcard" data-k="${k}"><span class="num">${String(i + 1).padStart(2, "0")}</span><h3>${t}</h3><p>${d}</p><span class="go">Відкрити →</span></button>`).join("")}</div>`;
-  app.querySelectorAll(".dcard").forEach((b) => b.addEventListener("click", () => { location.hash = b.dataset.k; }));
-  // «#calcs» - це не калькулятор, а якір на сторінці: прокручуємо вручну, не чіпаючи адресу
-  $("#cta").addEventListener("click", (e) => { e.preventDefault(); $("#calcs").scrollIntoView({ behavior: "smooth" }); });
+
+    <section class="stats">${stats.map(([v, l]) => `<div class="stat"><span class="stat-num">${v}</span><div class="stat-line"></div><span class="stat-label">${l}</span></div>`).join("")}</section>
+
+    <section class="sec-light" id="calcs"><div class="wrap">
+      <p class="eyebrow">Калькулятори</p>
+      <h2 class="h2">Усі розрахунки механообробки — <em>в&nbsp;одному місці</em></h2>
+      <div class="rows">${CALCS.map(([k, t, d, tags], i) => `
+        <button class="crow" data-k="${k}"><span class="cn">${two(i)}</span>
+          <span><span class="ct">${t}</span><span class="ctags">${tags.map((x) => `<span class="tag">${x}</span>`).join("")}</span></span>
+          <span class="cd">${d}<span class="go">Відкрити →</span></span></button>`).join("")}</div>
+    </div></section>
+
+    <section class="sec-dark" id="data"><div class="wrap data-in">
+      <div><p class="eyebrow on-d">Дані</p><h2 class="h2">Таблиці — <em>ваші власні</em></h2></div>
+      <div><p class="lead">Допуски IT, відхилення отворів і валів, матеріали та твердість беруться з одного Excel-файлу. Змінили таблицю, завантажили файл на GitHub, і сайт оновився.</p>
+        <a class="btn btn-leaf" href="data/tolfit_data.xlsx" download>Завантажити таблицю Excel ↓</a></div>
+    </div></section>`;
+  mainEl.querySelectorAll(".crow").forEach((b) => b.addEventListener("click", () => { location.hash = b.dataset.k; }));
+  buildRuler();
+}
+
+// ---------- сторінка калькулятора ----------
+function calcPage(key) {
+  const i = CALCS.findIndex((x) => x[0] === key), [, title, desc] = CALCS[i];
+  document.body.dataset.page = "calc";
+  backBtn.hidden = false;
+  mainEl.innerHTML = `
+    <section class="band"><div class="hero-bg"></div><div class="wrap">
+      <p class="eyebrow on-d">Калькулятор ${two(i)}</p><h1 class="band-title">${title}</h1><p class="band-sub">${desc}</p>
+    </div></section>
+    <section class="calc-sec"><div class="calc-wrap" id="calcHost"></div></section>`;
+  app = $("#calcHost");
+  screens[key]();
+  document.title = `${title} — ${APP_NAME}`;
 }
 
 function route() {
-  const key = location.hash.slice(1), c = CALCS.find((x) => x[0] === key);
-  if (!c) { window.scrollTo(0, 0); return home(); }
-  document.body.dataset.page = "calc";
-  titleEl.textContent = c[1]; backBtn.hidden = false;
-  screens[key]();
+  const key = location.hash.slice(1);
+  if (CALCS.some((x) => x[0] === key)) calcPage(key);
+  else { home(); document.title = `${APP_NAME} — калькулятори для механообробки`; }
   window.scrollTo(0, 0);
+  updateChrome();
 }
 
+// ---------- шапка: світла/темна капсула та підсвітка розділу ----------
+function updateChrome() {
+  const darkTop = document.querySelector(".hero, .band");
+  pill.classList.toggle("on-dark", !!darkTop && darkTop.getBoundingClientRect().bottom > 76);
+  let cur = "";
+  if (document.body.dataset.page === "home" && scrollY > 120) {
+    for (const id of ["how", "calcs", "data"]) {
+      const el = document.getElementById(id);
+      if (el && el.getBoundingClientRect().top < innerHeight * 0.4) cur = id;
+    }
+  }
+  document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.anchor === cur));
+}
+window.addEventListener("scroll", updateChrome, { passive: true });
+window.addEventListener("resize", () => { updateChrome(); buildRuler(); });
+
+// прокрутка до розділу; з іншої сторінки спершу повертаємось на головну
+function goAnchor(id) {
+  const scroll = () => {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: id === "how" ? "center" : "start" });
+  };
+  if (document.body.dataset.page !== "home") { location.hash = ""; setTimeout(scroll, 80); } else scroll();
+}
+document.querySelectorAll("[data-anchor]").forEach((a) =>
+  a.addEventListener("click", (e) => { e.preventDefault(); goAnchor(a.dataset.anchor); }));
+$(".brand").addEventListener("click", (e) => {
+  if (document.body.dataset.page === "home") { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+});
 backBtn.addEventListener("click", () => { location.hash = ""; });
 window.addEventListener("hashchange", route);
 
 // ---------- тема ----------
 const root = document.documentElement;
-root.dataset.theme = "dark";   // за замовчуванням темна тема
+root.dataset.theme = "light";   // за замовчуванням світла (темні блоки лишаються темними)
 try { const t = localStorage.getItem("theme"); if (t) root.dataset.theme = t; } catch { /* ігноруємо */ }
 $("#theme").addEventListener("click", () => {
   root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
@@ -288,9 +377,10 @@ $("#theme").addEventListener("click", () => {
 document.title = `${APP_NAME} — калькулятори для механообробки`;
 (async () => {
   const notice = $("#notice");
+  notice.addEventListener("click", () => { notice.hidden = true; });
   try {
     db = await loadDatabase(DATA_URL);
-    if (db.errors.length) { notice.hidden = false; notice.textContent = "Помилки в data/tolfit_data.xlsx: " + db.errors.slice(0, 3).join("; "); }
+    if (db.errors.length) { notice.hidden = false; notice.textContent = "Помилки в data/tolfit_data.xlsx: " + db.errors.slice(0, 3).join("; ") + " (натисніть, щоб закрити)"; }
   } catch (e) {
     db = emptyDatabase();
     notice.hidden = false; notice.textContent = e.message + ". Калькулятори працюють без таблиць із Excel.";
