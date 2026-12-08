@@ -405,9 +405,8 @@ function home() {
     </div></section>
 
     <section class="sec-dark" id="data"><div class="wrap data-in">
-      <div><p class="eyebrow on-d">Дані</p><h2 class="h2">Таблиці — <em>ваші власні</em></h2></div>
-      <div><p class="lead">Допуски IT, відхилення отворів і валів, матеріали та твердість беруться з одного Excel-файлу. Змінили таблицю, завантажили файл на GitHub, і сайт оновився.</p>
-        <a class="btn btn-leaf" href="data/tolfit_data.xlsx" download>Завантажити таблицю Excel ↓</a></div>
+      <div><p class="eyebrow on-d">Дані</p><h2 class="h2">Значення — <em>зі стандартів</em></h2></div>
+      <div><p class="lead">Допуски IT та граничні відхилення отворів і валів взяті зі стандарту ISO 286. Допуски й розміри різьб — за ISO 965-1, ISO 7-1, ISO 228-1, ASME B1.1 і ANSI B1.20.1. Для відповідальних деталей звіряйте результат із чинним стандартом.</p></div>
     </div></section>`;
   mainEl.querySelectorAll(".crow").forEach((b) => b.addEventListener("click", () => { location.hash = b.dataset.k; }));
   buildRuler();
