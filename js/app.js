@@ -4,6 +4,7 @@ import { loadDatabase, emptyDatabase } from "./data.js";
 import * as T from "./threads.js";
 import { addDefaultMaterials } from "./materials.js";
 import * as GC from "./gcode.js";
+import * as HD from "./hardness.js";
 
 // ===================== НАЛАШТУВАННЯ (змінюйте тут) =====================
 const APP_NAME = "ТолФіт-Технополіс";
@@ -14,7 +15,7 @@ const CALCS = [
   ["fit", "Посадки", "Зазори й натяги, тип посадки та граничні розміри отвору і вала.", ["Із зазором", "З натягом", "Перехідна"]],
   ["it", "Допуски IT", "Стандартні допуски IT01–IT18 для будь-якого розміру до 3150 мм.", ["IT01–IT18", "до 3150 мм"]],
   ["cut", "Режими різання", "Обороти, подача, основний час і потужність для обробки на верстатах.", ["Точіння", "Фрезерування", "Свердління"]],
-  ["hard", "Твердість HV · HRC · HB", "Перетворення між шкалами твердості та таблиця відповідності.", ["HV", "HRC", "HB"]],
+  ["hard", "Твердість HV · HBW · HRC", "Перетворення між HV, HBW, HRC і межею міцності Rm за ISO 18265 з інтерполяцією та повною таблицею.", ["HV", "HBW", "HRC", "Rm"]],
   ["cnc", "Фаски та радіуси ЧПК", "Координати, I/K та фрагмент програми G01/G02/G03 для токарки.", ["Фаска", "Радіус", "G02 / G03"]],
   ["thread", "Довідник різьб", "Метричні, дюймові UN, конічні NPT і R/Rc, трубна G: розміри, допуски, внутрішні й зовнішні.", ["Метричні", "Дюймові", "Конічні"]],
   ["gcode", "Генератор G-коду", "Токарна й фрезерна обробка: ISO-код для Fanuc, Siemens, Mitsubishi, Haas із ескізом траєкторії.", ["Токарна", "Фрезерна", "ISO G-код"]],
@@ -183,23 +184,46 @@ const screens = {
   },
 
   hard() {
-    const rows = db.hardnessRows();
-    const table = rows.length
-      ? `<div class="card"><table><thead><tr><th>HRC</th><th>HV</th><th>HB</th></tr></thead><tbody>${
-        [...rows].reverse().map(([a, b, c]) => `<tr><td>${a == null ? "—" : g(a)}</td><td>${b == null ? "—" : g(b)}</td><td>${c == null ? "—" : g(c)}</td></tr>`).join("")
-      }</tbody></table></div>`
-      : `<p class="muted">Таблиця порожня: заповніть лист «hardness» у data/tolfit_data.xlsx</p>`;
+    const scales = ["HV", "HBW", "HRC", "Rm (МПа)"], key = (t) => t.split(" ")[0];
+    const examples = [["300 HBW", "HBW", 300], ["190 HBW", "HBW", 190], ["40.8 HRC (ЗТВ)", "HRC", 40.8], ["45 HRC", "HRC", 45], ["700 HV", "HV", 700], ["1000 МПа", "Rm", 1000]];
     app.innerHTML = `
-      <h3>Конвертер</h3>
-      <div class="form">${sel("src", "З якої шкали", C.SCALES, "HRC")}${inp("v", "Значення", "45")}</div>
-      <button class="btn" id="go">Перетворити</button><div id="out"></div>
-      <h3>Таблиця</h3>${table}`;
-    bind("go", () => run("out", () => {
-      const v = num("v", "Значення"), src = val("src"), res = C.hardnessAll(rows, src, v);
-      const f = (sc, x) => (x == null ? "—" : sc === "HRC" ? x.toFixed(1) : x.toFixed(0));
-      return card(`${src} ${f(src, v)} ≈`, C.SCALES.filter((s) => s !== src).map((s) => [s, f(s, res[s])]))
-        + `<p class="muted small">Наближено, інтерполяція за таблицею. Для відповідальних випадків звіряйте з ISO 18265 / ASTM E140.</p>`;
+      <div class="form">${sel("src", "Виміряно за шкалою", scales, "HV")}${inp("v", "Значення", "400")}</div>
+      <p class="muted small">Шкалу візьміть зі звіту випробування чи приладу: HV10, HBW 10/3000 або HRC.</p>
+      <div class="chips">${examples.map(([t, sc, v]) => `<button type="button" class="chip" data-sc="${sc}" data-v="${v}">${t}</button>`).join("")}</div>
+      <div id="out"></div>
+      <div class="form"><button class="btn btn-mini" id="h_reset">Скинути</button><button class="btn btn-mini" id="h_copy">Скопіювати результат</button></div>
+      <details class="card"><summary>Повна таблиця ISO 18265 (80–900 HV)</summary><div class="tscroll" id="h_table"></div></details>
+      <div class="card"><h3>Що означають шкали</h3>
+        <div class="row"><span>HV (Віккерс)</span><span>алмазна піраміда 136°, ISO 6507-1</span></div>
+        <div class="row"><span>HBW (Брінелль)</span><span>твердосплавна кулька Ø10 мм, 3000 кгс, ISO 6506-1</span></div>
+        <div class="row"><span>HRC (Роквелл C)</span><span>алмазний конус 120°, 150 кгс, ISO 6508-1</span></div>
+        <div class="row"><span>Rm</span><span>орієнтовна межа міцності, МПа</span></div></div>
+      <p class="muted small">Таблиця ISO 18265 діє для нелегованих і низьколегованих сталей: HRC від 20, HBW до 650 HV. Між рядками значення інтерполюються лінійно. Для аустенітних сталей, чавунів і кольорових сплавів вона не підходить. Rm за твердістю лише оцінка. Перетворення не замінює випробування в шкалі, яку вимагає креслення або WPS.</p>`;
+    const tableHtml = (hl = []) => `<table><thead><tr><th>HV</th><th>HBW</th><th>HRC</th><th>Rm, МПа</th></tr></thead><tbody>${
+      HD.ISO18265.map((r, i) => `<tr${hl.includes(i) ? ' class="hl"' : ""}>${r.map((x) => `<td>${x == null ? "—" : x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    let last = "";
+    const calc = () => {
+      const out = $("#out"), sc = key(val("src"));
+      let r;
+      try { r = HD.convertHardness(sc, num("v", "Значення")); } catch (e) { out.innerHTML = `<div class="error">${esc(e.message)}</div>`; last = ""; $("#h_table").innerHTML = tableHtml(); return; }
+      const f = { HV: (x) => x.toFixed(0), HBW: (x) => x.toFixed(0), HRC: (x) => x.toFixed(1), Rm: (x) => x.toFixed(0) };
+      const unit = { HV: "HV10", HBW: "HBW 10/3000", HRC: "HRC", Rm: "Rm, МПа" };
+      out.innerHTML = `<div class="htiles">${HD.HSCALES.map((s) => `<div class="htile${s === sc ? " in" : ""}"><span>${unit[s]}</span><b>${r[s] == null ? "—" : f[s](r[s])}</b>${r[s] == null ? '<small>поза діапазоном шкали</small>' : s === sc ? "<small>введено</small>" : ""}</div>`).join("")}</div>`
+        + (r.HV > 380 ? `<p class="bad">⚠ ${f.HV(r.HV)} HV перевищує 380 HV10: межу для зони термічного впливу груп 1–2 за EN ISO 15614-1 (після термообробки — 320 HV10).</p>`
+          : `<p class="good">${f.HV(r.HV)} HV не перевищує 380 HV10 (межа для ЗТВ груп 1–2 за EN ISO 15614-1; після термообробки — 320 HV10).</p>`);
+      last = HD.HSCALES.map((s) => (r[s] == null ? null : `${s === "Rm" ? "Rm" : s} ${f[s](r[s])}${s === "Rm" ? " МПа" : ""}`)).filter(Boolean).join(" | ") + " (ISO 18265)";
+      $("#h_table").innerHTML = tableHtml(r.rows);
+    };
+    $("#src").addEventListener("change", calc); $("#v").addEventListener("input", calc);
+    app.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {
+      $("#src").value = scales.find((x) => key(x) === b.dataset.sc); $("#v").value = b.dataset.v; calc();
     }));
+    bind("h_reset", () => { $("#src").value = "HV"; $("#v").value = "400"; calc(); });
+    bind("h_copy", () => {
+      const btn = $("#h_copy"), done = () => { btn.textContent = "Скопійовано"; setTimeout(() => { btn.textContent = "Скопіювати результат"; }, 1500); };
+      (navigator.clipboard?.writeText(last) || Promise.reject()).then(done, () => { btn.textContent = last || "—"; });
+    });
+    calc();
   },
 
   cnc() {
