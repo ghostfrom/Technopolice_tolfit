@@ -1,6 +1,7 @@
 // Інтерфейс: головний екран із плитками → калькулятор.
 import * as C from "./core.js";
 import { loadDatabase, emptyDatabase } from "./data.js";
+import * as T from "./threads.js";
 
 // ===================== НАЛАШТУВАННЯ (змінюйте тут) =====================
 const APP_NAME = "ТолФіт-Технополіс";
@@ -13,6 +14,7 @@ const CALCS = [
   ["cut", "Режими різання", "Обороти, подача, основний час і потужність для обробки на верстатах.", ["Точіння", "Фрезерування", "Свердління"]],
   ["hard", "Твердість HV · HRC · HB", "Перетворення між шкалами твердості та таблиця відповідності.", ["HV", "HRC", "HB"]],
   ["cnc", "Фаски та радіуси ЧПК", "Координати, I/K та фрагмент програми G01/G02/G03 для токарки.", ["Фаска", "Радіус", "G02 / G03"]],
+  ["thread", "Довідник різьб", "Метричні, дюймові UN, конічні NPT і R/Rc, трубна G: розміри, допуски, внутрішні й зовнішні.", ["Метричні", "Дюймові", "Конічні"]],
 ];
 // ========================================================================
 
@@ -234,6 +236,108 @@ const screens = {
         <p class="muted small">Перевірте напрямок G02/G03 для вашої схеми верстата та використовуйте G41/G42 для компенсації радіуса вершини.</p>`;
     }));
   },
+  thread() {
+    const fams = ["Метрична (ISO, M)", "Дюймова UNC / UNF", "Конічна NPT", "Конічна R / Rc (трубна 55°)", "Трубна циліндрична G"];
+    app.innerHTML = `<div class="form">${sel("fam", "Тип різьби", fams, fams[0])}</div><div id="tf"></div>`;
+    const f3 = (x) => x.toFixed(3), f4 = (x) => x.toFixed(4), pair = (a, d = 3) => `${a[0].toFixed(d)} / ${a[1].toFixed(d)} мм`;
+    const um = (x) => `${x > 0 ? "+" : ""}${x} мкм`;
+    const kinds = ["Зовнішня (болт, вал)", "Внутрішня (гайка, отвір)"];
+    const note = (t) => `<p class="muted small">${t}</p>`;
+    const host = () => $("#tf");
+
+    const metric = () => {
+      const sizes = T.METRIC.map((m) => m[0]);
+      host().innerHTML = `
+        <div class="form">${sel("msize", "Діаметр", sizes.map((d) => "M" + d), "M10")}${sel("mpitch", "Крок", [], "")}${sel("mkind", "Різьба", kinds, kinds[0])}</div>
+        <div class="form">${sel("mfield", "Поле допуску", [], "")}${sel("mg2", "Квалітет середнього діаметра", [], "")}${sel("mgd", "Квалітет зовн. (d) / внутр. (D1)", [], "")}</div>
+        <button class="btn" id="go">Показати</button><div id="out"></div>`;
+      const row = () => T.METRIC.find((m) => "M" + m[0] === val("msize"));
+      const pitchList = () => { const r = row(); return [[r[1], "крупний"], ...r[2].map((p) => [p, "дрібний"])]; };
+      const fillPitch = () => { $("#mpitch").innerHTML = pitchList().map(([p, t]) => `<option value="${p}">${p} мм (${t})</option>`).join(""); fillKind(); };
+      const fillKind = () => {
+        const ext = val("mkind") === kinds[0], P = Number(val("mpitch"));
+        $("#mfield").innerHTML = opts(ext ? T.M_EXT_FIELDS(P) : T.M_INT_FIELDS, ext ? "g" : "H");
+        $("#mg2").innerHTML = opts((ext ? T.M_GRADES.d2ext : T.M_GRADES.D2int).map(String), "6");
+        $("#mgd").innerHTML = opts((ext ? T.M_GRADES.dext : T.M_GRADES.D1int).map(String), "6");
+      };
+      $("#msize").addEventListener("change", fillPitch);
+      $("#mpitch").addEventListener("change", fillKind);
+      $("#mkind").addEventListener("change", fillKind);
+      fillPitch();
+      bind("go", () => run("out", () => {
+        const d = row()[0], P = Number(val("mpitch")), ext = val("mkind") === kinds[0];
+        const r = T.metric({ d, P, ext, field: val("mfield"), g2: Number(val("mg2")), gd: Number(val("mgd")) });
+        const main = ext
+          ? card(r.name + " — зовнішня", [["Великий діаметр d (max / min)", pair(r.major)], ["Середній діаметр d2 (max / min)", pair(r.pitch)],
+            ["Верхнє відхилення es", um(r.dev)], ["Допуск d (Td)", `${r.Td} мкм`], ["Допуск d2 (Td2)", `${r.Td2} мкм`]])
+          : card(r.name + " — внутрішня", [["Середній діаметр D2 (min / max)", pair(r.pitch)], ["Малий діаметр D1 (min / max)", pair(r.minor)],
+            ["Великий діаметр D (min)", `${f3(r.majorMin)} мм`], ["Нижнє відхилення EI", um(r.dev)], ["Допуск D2 (TD2)", `${r.TD2} мкм`], ["Допуск D1 (TD1)", `${r.TD1} мкм`]]);
+        return main + card("Профіль (номінальний)", [["Кут профілю", "60°"], ["Крок P", `${P} мм`], ["Висота H = 0,866·P", `${f3(r.H)} мм`],
+          ["Глибина профілю h3 (болт)", `${f3(r.depth)} мм`], ["Середній діаметр d2", `${f3(r.d2)} мм`], ["Малий діаметр d1 = D1", `${f3(r.d1)} мм`],
+          ["Діаметр під мітчик ≈ d − P", `${r.drill.toFixed(2)} мм`]], "")
+          + note("Допуски обчислені за формулами ISO 965-1 (довжина згвинчування N) і округлені до ряду R40; можуть відрізнятися від таблиць стандарту на один крок ряду. Для відповідальних деталей звіряйте з ISO 965-1 / ДСТУ ISO 965-1. Рекомендовані класи: 6g (болт), 6H (гайка).");
+      }));
+    };
+
+    const inch = () => {
+      host().innerHTML = `
+        <div class="form">${sel("userie", "Серія", ["UNC (крупна)", "UNF (дрібна)"], "UNC (крупна)")}${sel("usize", "Розмір", [], "")}${sel("ukind", "Різьба", kinds, kinds[0])}${sel("ucls", "Клас", [], "")}</div>
+        <button class="btn" id="go">Показати</button><div id="out"></div>`;
+      const list = () => (val("userie").startsWith("UNC") ? T.UNC : T.UNF);
+      const fillSize = () => { $("#usize").innerHTML = list().map(([n, , tpi], i) => `<option value="${i}">${n}-${tpi}</option>`).join(""); $("#usize").value = val("userie").startsWith("UNC") ? "9" : "10"; };
+      const fillCls = () => { $("#ucls").innerHTML = opts(val("ukind") === kinds[0] ? T.UN_CLASSES.ext : T.UN_CLASSES.int, val("ukind") === kinds[0] ? "2A" : "2B"); };
+      $("#userie").addEventListener("change", fillSize); $("#ukind").addEventListener("change", fillCls);
+      fillSize(); fillCls();
+      bind("go", () => run("out", () => {
+        const [lab, D, n] = list()[Number(val("usize"))], cls = val("ucls"), r = T.unThread(D, n, cls), mm = (x) => (x * T.MM).toFixed(3);
+        const pr = (a) => `${f4(a[0])} / ${f4(a[1])} in  (${mm(a[0])} / ${mm(a[1])} мм)`;
+        const rows = r.ext
+          ? [["Великий діаметр (max / min)", pr(r.major)], ["Середній діаметр (max / min)", pr(r.pitch)], ["Допуск середнього діаметра", `${f4(r.T2)} in`], ["Допуск (зазор) allowance", `${f4(r.allow)} in`]]
+          : [["Середній діаметр (min / max)", pr(r.pitch)], ["Малий діаметр D1 (min, номін.)", `${f4(r.D1)} in (${mm(r.D1)} мм)`], ["Допуск середнього діаметра", `${f4(r.T2)} in`]];
+        return card(`${lab}-${n} ${val("userie").slice(0, 3)}-${cls}`, rows)
+          + card("Профіль (номінальний)", [["Великий діаметр", `${f4(D)} in (${mm(D)} мм)`], ["Ниток на дюйм", `${n}`], ["Крок P", `${(T.MM / n).toFixed(3)} мм`],
+            ["Кут профілю", "60°"], ["Свердло під мітчик (≈75 %)", `${r.drill.toFixed(2)} мм`]], "")
+          + note("Розрахунок за формулами ASME B1.1 (довжина згвинчування = D). Класи: 1 — вільна посадка, 2 — загальна, 3 — точна; A — зовнішня, B — внутрішня. Номери #0–#12 — діаметри за таблицею стандарту.");
+      }));
+    };
+
+    const npt = () => {
+      host().innerHTML = `<div class="form">${sel("nsize", "Розмір", T.NPT.map((x) => x[0] + "″"), "1/2″")}</div><button class="btn" id="go">Показати</button><div id="out"></div>`;
+      bind("go", () => run("out", () => {
+        const [lab, n, OD, E0, L1, L2, drill] = T.NPT.find((x) => x[0] + "″" === val("nsize")), mm = (x) => (x * T.MM).toFixed(2);
+        const E1 = E0 + 0.0625 * L1, E2 = E0 + 0.0625 * L2;
+        return card(`${lab}″ NPT — зовнішня й внутрішня`, [["Ниток на дюйм", `${n}`], ["Крок P", `${(T.MM / n).toFixed(3)} мм`], ["Зовн. діаметр труби OD", `${f3(OD)} in (${mm(OD)} мм)`],
+          ["Середній діаметр E0 (малий торець)", `${f4(E0)} in (${mm(E0)} мм)`], ["Довжина L1 (затяжка від руки)", `${f3(L1)} in (${mm(L1)} мм)`],
+          ["Середній діаметр E1 (площина L1)", `${f4(E1)} in (${mm(E1)} мм)`], ["Довжина L2 (повна різьба)", `${f4(L2)} in (${mm(L2)} мм)`],
+          ["Середній діаметр E2 (кінець різьби)", `${f4(E2)} in (${mm(E2)} мм)`], ["Свердло під конічну розгортку", drill]])
+          + card("Загальне", [["Конусність", "1:16 по діаметру (кут 1°47′)"], ["Кут профілю", "60°"], ["Висота профілю", `${(0.8 * T.MM / n).toFixed(3)} мм (0,8·P)`]], "")
+          + note("ANSI/ASME B1.20.1. E1 = E0 + 0,0625·L1, E2 = E0 + 0,0625·L2. NPTF (сухе ущільнення) має ті ж розміри, але жорсткіші допуски вершин і впадин. Контроль — калібрами-кільцем і пробкою.");
+      }));
+    };
+
+    const bsp = (cyl) => {
+      host().innerHTML = `<div class="form">${sel("bsize", "Розмір", T.BSP.filter((x) => !cyl || x[0] !== "1/16").map((x) => x[0] + "″"), "1/2″")}${cyl ? sel("bclass", "Клас зовнішньої", ["A", "B"], "A") : ""}</div><button class="btn" id="go">Показати</button><div id="out"></div>`;
+      bind("go", () => run("out", () => {
+        const [lab, n, d, d2, d1, L] = T.BSP.find((x) => x[0] + "″" === val("bsize")), P = T.MM / n, h = 0.640327 * P;
+        const basic = [["Ниток на дюйм", `${n}`], ["Крок P", `${P.toFixed(3)} мм`], ["Висота профілю h = 0,6403·P", `${h.toFixed(3)} мм`], ["Кут профілю", "55°"]];
+        if (!cyl) {
+          return card(`${lab}″ — R (зовнішня) / Rc (внутрішня)`, [["Великий діаметр d (базова площина)", `${f3(d)} мм`], ["Середній діаметр d2", `${f3(d2)} мм`], ["Малий діаметр d1", `${f3(d1)} мм`],
+            ["Базова відстань від торця", `${L} мм`], ...basic, ["Конусність", "1:16 по діаметру"]])
+            + note("ISO 7-1 (ГОСТ 6211). Розміри дано в базовій площині. R — зовнішня конічна, Rc — внутрішня конічна, Rp — внутрішня циліндрична (з'єднується з R). Допуск положення базової площини дивіться в ISO 7-1.");
+        }
+        const [tA, tMaj, tMin] = T.G_TOL[n], B = val("bclass") === "B", t2 = B ? 2 * tA : tA;
+        const mm3 = (x) => x.toFixed(3);
+        return card(`G ${lab} — зовнішня, клас ${val("bclass")}`, [["Великий діаметр d (max / min)", `${mm3(d)} / ${mm3(d - tMaj / 1000)} мм`], ["Середній діаметр d2 (max / min)", `${mm3(d2)} / ${mm3(d2 - t2 / 1000)} мм`], ["Допуск d2", `${t2} мкм`]])
+          + card(`G ${lab} — внутрішня (один клас)`, [["Середній діаметр D2 (min / max)", `${mm3(d2)} / ${mm3(d2 + tA / 1000)} мм`], ["Малий діаметр D1 (min / max)", `${mm3(d1)} / ${mm3(d1 + tMin / 1000)} мм`], ["Допуск D2", `${tA} мкм`]], "")
+          + card("Профіль (номінальний)", [...basic, ["Великий діаметр d", `${f3(d)} мм`], ["Малий діаметр d1", `${f3(d1)} мм`]], "")
+          + note("ISO 228-1 (ГОСТ 6357): різьба без ущільнення по профілю, клас A — точніший, B — грубіший (допуск d2 удвічі більший). Значення допусків з довідника; для відповідальних випадків звіряйте зі стандартом.");
+      }));
+    };
+
+    const draw = () => { const i = fams.indexOf(val("fam")); [metric, inch, npt, () => bsp(false), () => bsp(true)][i](); };
+    $("#fam").addEventListener("change", draw);
+    draw();
+  },
 };
 
 // ---------- головна сторінка ----------
@@ -256,7 +360,7 @@ const stepSvg = (icon, first, last) => `<div class="s-col">
   <i class="cl${last ? " off" : ""}"></i></div>`;
 
 // Кнопки-«пілюлі» під заголовком на головній: [калькулятор, підпис]
-const HERO_TAGS = [["tol", "Допуски"], ["fit", "Посадки"], ["cut", "Режими різання"], ["hard", "Твердість"], ["cnc", "Фаски ЧПК"]];
+const HERO_TAGS = [["tol", "Допуски"], ["it", "Допуски IT"], ["fit", "Посадки"], ["cut", "Режими різання"], ["hard", "Твердість"], ["cnc", "Фаски ЧПК"], ["thread", "Різьби"]];
 const two = (i) => String(i + 1).padStart(2, "0");
 
 function buildRuler() {
