@@ -2,6 +2,7 @@
 import * as C from "./core.js";
 import { loadDatabase, emptyDatabase } from "./data.js";
 import * as T from "./threads.js";
+import { addDefaultMaterials } from "./materials.js";
 
 // ===================== НАЛАШТУВАННЯ (змінюйте тут) =====================
 const APP_NAME = "ТолФіт-Технополіс";
@@ -141,6 +142,7 @@ const screens = {
         ${inp("L", "Довжина обробки L", "100", "мм")}
         <span id="f_kc">${inp("kc", "Питома сила kc", "2000", "Н/мм²")}</span><span id="f_eta">${inp("eta", "ККД верстата", "0.85")}</span>
       </div>
+      <p class="muted small">Вибір матеріалу підставляє орієнтовні vc і kc (твердосплавний інструмент); значення можна змінити вручну. Власні матеріали додаються на листі «materials» в Excel.</p>
       <button class="btn" id="go">Розрахувати</button><div id="out"></div>`;
     const show = {
       "Точіння": ["f_ap", "f_kc", "f_eta"], "Фрезерування": ["f_z", "f_ap", "f_ae", "f_kc", "f_eta"], "Свердління": [],
@@ -488,5 +490,6 @@ document.title = `${APP_NAME} — калькулятори для механоо
     db = emptyDatabase();
     notice.hidden = false; notice.textContent = e.message + ". Калькулятори працюють без таблиць із Excel.";
   }
+  addDefaultMaterials(db);   // вбудовані матеріали доповнюють ті, що в Excel
   route();
 })();
