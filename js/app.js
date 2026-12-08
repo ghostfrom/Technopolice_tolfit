@@ -3,6 +3,7 @@ import * as C from "./core.js";
 import { loadDatabase, emptyDatabase } from "./data.js";
 import * as T from "./threads.js";
 import { addDefaultMaterials } from "./materials.js";
+import * as GC from "./gcode.js";
 
 // ===================== НАЛАШТУВАННЯ (змінюйте тут) =====================
 const APP_NAME = "ТолФіт-Технополіс";
@@ -16,6 +17,7 @@ const CALCS = [
   ["hard", "Твердість HV · HRC · HB", "Перетворення між шкалами твердості та таблиця відповідності.", ["HV", "HRC", "HB"]],
   ["cnc", "Фаски та радіуси ЧПК", "Координати, I/K та фрагмент програми G01/G02/G03 для токарки.", ["Фаска", "Радіус", "G02 / G03"]],
   ["thread", "Довідник різьб", "Метричні, дюймові UN, конічні NPT і R/Rc, трубна G: розміри, допуски, внутрішні й зовнішні.", ["Метричні", "Дюймові", "Конічні"]],
+  ["gcode", "Генератор G-коду", "Токарна й фрезерна обробка: ISO-код для Fanuc, Siemens, Mitsubishi, Haas із ескізом траєкторії.", ["Токарна", "Фрезерна", "ISO G-код"]],
 ];
 // ========================================================================
 
@@ -340,6 +342,66 @@ const screens = {
     $("#fam").addEventListener("change", draw);
     draw();
   },
+  gcode() {
+    const ctls = Object.keys(GC.CONTROLS), types = ["Токарна обробка", "Фрезерна обробка"];
+    app.innerHTML = `
+      <div class="form">${sel("gc_type", "Вид обробки", types, types[0])}${sel("gc_ctl", "Стійка (система ЧПК)", ctls, ctls[0])}</div>
+      <div class="form" id="gc_lathe">${sel("gc_diam", "Програмування X", ["Діаметр (X = Ø)", "Радіус (X = R)"], "Діаметр (X = Ø)")}${sel("gc_turret", "Револьвер", ["Задній (X вгору)", "Передній (X вниз)"], "Задній (X вгору)")}</div>
+      <div class="form">${sel("gc_op", "Операція", [], "")}</div>
+      <h3>Параметри операції</h3><div class="form" id="gc_fields"></div>
+      <h3>Режими та налаштування</h3><div class="form" id="gc_set"></div>
+      <button class="btn" id="go">Згенерувати код</button><div id="out"></div>`;
+    const isLathe = () => val("gc_type") === types[0];
+    const ops = () => (isLathe() ? GC.TURN_OPS : GC.MILL_OPS);
+    const fillOps = () => {
+      $("#gc_lathe").hidden = !isLathe();
+      $("#gc_op").innerHTML = Object.entries(ops()).map(([k, o]) => `<option value="${k}">${esc(o.title)}</option>`).join("");
+      fillFields(); fillSet();
+    };
+    const fillFields = () => { $("#gc_fields").innerHTML = ops()[val("gc_op")].fields.map(([id, label, v, unit]) => inp("g_" + id, label, v, unit)).join(""); $("#out").innerHTML = ""; };
+    const fillSet = () => {
+      const c = GC.CONTROLS[val("gc_ctl")], num2 = sel("gc_nums", "Нумерація кадрів (N)", ["Ні", "Так"], "Ні");
+      $("#gc_set").innerHTML = isLathe()
+        ? sel("gc_spin", "Шпиндель", ["G96 — постійна швидкість різання", "G97 — постійні оберти"], "G96 — постійна швидкість різання")
+          + inp("gc_vc", "Швидкість різання vc (G96)", 150, "м/хв") + inp("gc_n", "Оберти n (G97)", 800, "об/хв") + inp("gc_limit", "Ліміт обертів (G96)", 3000, "об/хв")
+          + inp("gc_tool", "Номер інструмента (T)", 1) + sel("gc_cool", "Охолодження", ["Так", "Ні"], "Так") + inp("gc_clr", "Відступ від заготовки по X (радіус)", 2, "мм") + inp("gc_zcl", "Відступ від торця по Z", 2, "мм") + num2
+        : inp("gc_n", "Оберти шпинделя S", 3000, "об/хв") + inp("gc_tool", "Номер інструмента (T)", 1) + sel("gc_cool", "Охолодження", ["Так", "Ні"], "Так")
+          + sel("gc_dir", "Напрямок фрезерування", ["Попутне (climb)", "Зустрічне (conventional)"], "Попутне (climb)") + inp("gc_safe", "Безпечна висота Z", 50, "мм") + inp("gc_ret", "Площина відведення Z", 2, "мм")
+          + (c.canned ? sel("gc_canned", "Цикли свердління G81/G83", ["Так", "Ні (розгорнути рухами)"], "Так") : "") + num2;
+    };
+    $("#gc_type").addEventListener("change", fillOps); $("#gc_op").addEventListener("change", fillFields); $("#gc_ctl").addEventListener("change", fillSet);
+    fillOps();
+
+    const readSettings = () => {
+      const c = { ctl: val("gc_ctl"), numbers: val("gc_nums") === "Так", cool: val("gc_cool") === "Так", tool: num("gc_tool", "Номер інструмента") };
+      if (isLathe()) return { ...c, diam: val("gc_diam").startsWith("Діаметр"), rear: val("gc_turret").startsWith("Задній"), css: val("gc_spin").startsWith("G96"),
+        vc: num("gc_vc", "vc"), n: num("gc_n", "n"), limit: num("gc_limit", "Ліміт обертів"), clr: num("gc_clr", "Відступ по X", false), zcl: num("gc_zcl", "Відступ по Z", false) };
+      return { ...c, n: num("gc_n", "Оберти"), climb: val("gc_dir").startsWith("Попутне"), safe: num("gc_safe", "Безпечна висота", false), retract: num("gc_ret", "Площина відведення", false),
+        canned: $("#gc_canned") ? val("gc_canned") === "Так" : false };
+    };
+    bind("go", () => run("out", () => {
+      const op = ops()[val("gc_op")], p = {};
+      for (const [id, label, , , neg] of op.fields) p[id] = num("g_" + id, label, !neg);
+      const st = readSettings(), res = op.run(p, st), text = res.lines.join("\n");
+      window.__gc = text;
+      const warns = res.warn.map((w) => `<div class="error">${esc(w)}</div>`).join("");
+      return warns + `<div class="card"><h3>${esc(op.title)} — ${esc(GC.CONTROLS[st.ctl].name)}</h3>
+          <div class="pvbox">${GC.previewSvg(res, st)}</div>
+          <p class="muted small">Суцільна лінія — робочі ходи, пунктир — швидкі переміщення. ${res.lathe ? "Ескіз показує верхню половину заготовки в координатах Z–X." : "Вигляд зверху в координатах X–Y."}</p></div>
+        <p class="small">Керуюча програма:</p><pre class="code" id="gc_code">${esc(text)}</pre>
+        <div class="form"><button class="btn btn-mini" id="gc_copy">Копіювати код</button><button class="btn btn-mini" id="gc_dl">Завантажити .nc</button></div>
+        <p class="muted small">Програма — заготовка для перевірки, а не готовий до запуску файл. Перевірте нулі (G54), корекції, довжину інструмента, напрямок G02/G03 і кадри входу/виходу для своєї схеми верстата, спершу виконайте її у холостому ході. Стійки описано в <code>js/gcode.js</code>, їх можна змінювати.</p>`;
+    }));
+    $("#out").addEventListener("click", (e) => {
+      if (e.target.id === "gc_copy") {
+        const t = window.__gc || "";
+        (navigator.clipboard?.writeText(t) || Promise.reject()).then(() => { e.target.textContent = "Скопійовано"; }, () => { const r = document.createRange(); r.selectNodeContents($("#gc_code")); const sl = getSelection(); sl.removeAllRanges(); sl.addRange(r); e.target.textContent = "Виділено — натисніть Ctrl+C"; });
+      } else if (e.target.id === "gc_dl") {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([window.__gc || ""], { type: "text/plain" })); a.download = "program.nc"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 500);
+      }
+    });
+  },
 };
 
 // ---------- головна сторінка ----------
@@ -362,7 +424,7 @@ const stepSvg = (icon, first, last) => `<div class="s-col">
   <i class="cl${last ? " off" : ""}"></i></div>`;
 
 // Кнопки-«пілюлі» під заголовком на головній: [калькулятор, підпис]
-const HERO_TAGS = [["tol", "Допуски"], ["it", "Допуски IT"], ["fit", "Посадки"], ["cut", "Режими різання"], ["hard", "Твердість"], ["cnc", "Фаски ЧПК"], ["thread", "Різьби"]];
+const HERO_TAGS = [["tol", "Допуски"], ["it", "Допуски IT"], ["fit", "Посадки"], ["cut", "Режими різання"], ["hard", "Твердість"], ["cnc", "Фаски ЧПК"], ["thread", "Різьби"], ["gcode", "G-код"]];
 const two = (i) => String(i + 1).padStart(2, "0");
 
 function buildRuler() {

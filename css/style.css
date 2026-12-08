@@ -1,7 +1,7 @@
 /* =====================================================================
    Стиль: темний головний екран, світла плаваюча шапка-капсула, синя смуга
    з цифрами, світлі секції та темний підвал.
-   Кольори й шрифти змінюйте ТУТ, на початку файлу. 1
+   Кольори й шрифти змінюйте ТУТ, на початку файлу.
    ===================================================================== */
 :root {                                   /* світла тема (за замовчуванням) */
   --paper: #f4f2ee; --paper2: #eae7e2; --card: #ffffff; --ink: #151515; --muted: #5f5b55; --line: #d9d4cc;
@@ -179,6 +179,19 @@ table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right; }
 th { font: 600 11px var(--font-head); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 th:first-child, td:first-child { text-align: left; }
+
+/* ескіз траєкторії G-коду */
+.pvbox { margin: 6px 0 4px; border-radius: 12px; background: var(--code); border: 1px solid var(--line); overflow: hidden; }
+.pv { display: block; width: 100%; height: auto; }
+.pv-stock { fill: rgba(127, 127, 127, .22); stroke: rgba(127, 127, 127, .6); stroke-width: 1; }
+.pv-bore { fill: rgba(127, 127, 127, .22); stroke: rgba(127, 127, 127, .6); stroke-width: 1; }
+.pv-hole { fill: var(--card); stroke: rgba(127, 127, 127, .7); stroke-width: 1; }
+.pv-final { fill: none; stroke: var(--ink); stroke-width: 1.4; opacity: .5; }
+.pv-axis { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 10 4 2 4; opacity: .6; }
+.pv-rapid { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; opacity: .8; }
+.pv-feed { stroke: var(--blue-text); stroke-width: 2; stroke-linecap: round; }
+.pv-t { fill: var(--muted); font: 600 11px var(--font-head); }
+.btn-mini { padding: 12px 22px; font-size: 12px; margin-top: 0 !important; }
 
 /* повідомлення про помилки в Excel: внизу екрана, закривається кліком */
 .notice { position: fixed; z-index: 60; left: 16px; right: 16px; bottom: 16px; max-width: 760px; margin: 0 auto; padding: 14px 18px;
