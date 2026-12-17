@@ -1,10 +1,10 @@
 // Інтерфейс: головний екран із плитками → калькулятор.
 import * as C from "./core.js";
 import { loadDatabase, emptyDatabase } from "./data.js";
-import * as T from "./threads.js";
-import { addDefaultMaterials } from "./materials.js";
-import * as GC from "./gcode.js";
-import * as HD from "./hardness.js";
+import * as T from "./threads.js?v=14";
+import { addDefaultMaterials } from "./materials.js?v=14";
+import * as GC from "./gcode.js?v=14";
+import * as HD from "./hardness.js?v=14";
 
 // ===================== НАЛАШТУВАННЯ (змінюйте тут) =====================
 const APP_NAME = "ТолФіт-Технополіс";
@@ -520,7 +520,10 @@ function calcPage(key) {
     </div></section>
     <section class="calc-sec"><div class="calc-wrap" id="calcHost"></div></section>`;
   app = $("#calcHost");
-  screens[key]();
+  try { screens[key](); } catch (e) {
+    console.error(e);
+    app.innerHTML = `<div class="error">Не вдалося відкрити калькулятор: ${esc(e.message)}. Найімовірніше, на GitHub завантажено не всі файли з архіву (перевірте папку js: core.js, data.js, threads.js, materials.js, gcode.js, hardness.js) або браузер тримає старі. Оновіть сторінку через Ctrl+F5.</div>`;
+  }
   document.title = `${title} — ${APP_NAME}`;
 }
 
