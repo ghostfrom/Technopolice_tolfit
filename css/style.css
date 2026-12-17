@@ -196,6 +196,13 @@ details.card summary { cursor: pointer; font: 700 16px var(--font-head); }
 tr.hl td { background: rgba(42, 98, 217, .16); font-weight: 700; }
 @media (max-width: 720px) { .htiles { grid-template-columns: 1fr 1fr; } }
 
+.defs { margin: 6px 0 0; } .defs dt { margin-top: 16px; font: 700 15px var(--font-head); }
+.defs dd { margin: 4px 0 0; color: var(--muted); line-height: 1.6; }
+.card p { margin: 10px 0 0; line-height: 1.6; } .card h3 + p { margin-top: 6px; }
+.lnk { color: var(--blue-text); font-weight: 700; text-decoration: underline; }
+td, th { vertical-align: top; }
+.gtab th, .gtab td { text-align: left; min-width: 90px; } .gtab td:nth-child(n+3) { min-width: 200px; }
+
 /* ескіз траєкторії G-коду */
 .pvbox { margin: 6px 0 4px; border-radius: 12px; background: var(--code); border: 1px solid var(--line); overflow: hidden; }
 .pv { display: block; width: 100%; height: auto; }
