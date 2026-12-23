@@ -5,6 +5,7 @@ import * as T from "./threads.js?v=14";
 import { addDefaultMaterials } from "./materials.js?v=14";
 import * as GC from "./gcode.js?v=14";
 import * as HD from "./hardness.js?v=14";
+import * as RG from "./roughness.js?v=16";
 
 // ===================== НАЛАШТУВАННЯ (змінюйте тут) =====================
 const APP_NAME = "ТолФіт-Технополіс";
@@ -19,6 +20,7 @@ const CALCS = [
   ["cnc", "Фаски та радіуси ЧПК", "Координати, I/K та фрагмент програми G01/G02/G03 для токарки.", ["Фаска", "Радіус", "G02 / G03"]],
   ["thread", "Довідник різьб", "Метричні, дюймові UN, конічні NPT і R/Rc, трубна G: розміри, допуски, внутрішні й зовнішні.", ["Метричні", "Дюймові", "Конічні"]],
   ["gcode", "Генератор G-коду", "Токарна й фрезерна обробка: ISO-код для Fanuc, Siemens, Mitsubishi, Haas із ескізом траєкторії.", ["Токарна", "Фрезерна", "ISO G-код"]],
+  ["rough", "Довідник шорсткості", "Ra, Rz, класи ∇ і ISO N, способи обробки, рекомендована шорсткість за допуском і подача для потрібної Ra.", ["Ra · Rz", "Класи ∇ / N", "Подача"]],
 ];
 // ========================================================================
 
@@ -435,6 +437,73 @@ const screens = {
       }
     });
   },
+  rough() {
+    const kinds = [["Ra, мкм", "Ra"], ["Rz, мкм", "Rz"], ["Клас ∇ (ГОСТ 2789, 1–14)", "cls"], ["Клас ISO N (1–12)", "n"]];
+    const f2 = (x) => String(+x.toPrecision(3));
+    const chips = [0.4, 0.8, 1.6, 3.2, 6.3, 12.5];
+    app.innerHTML = `
+      <h3>Перетворення шорсткості</h3>
+      <div class="form">${sel("rk", "Відомо", kinds.map((k) => k[0]), kinds[0][0])}${inp("rv", "Значення", "1.6")}</div>
+      <div class="chips">${chips.map((v) => `<button type="button" class="chip" data-v="${v}">Ra ${v}</button>`).join("")}</div>
+      <div id="rout"></div>
+
+      <h3>Шорсткість за допуском розміру</h3>
+      <p class="muted small">Загальне правило: Ra не більше ≈ 0,05 від допуску розміру. Для точних посадок беруть удвічі менше, для вільніших у два рази більше.</p>
+      <div class="form">${inp("td", "Номінальний розмір", "30", "мм")}${sel("tg", "Квалітет IT", C.GRADES, "7")}</div>
+      <div id="tout"></div>
+
+      <h3>Подача для потрібної Ra при точінні</h3>
+      <p class="muted small">Теоретична шорсткість від подачі й радіуса вершини пластини: Ra = f² / (32·r), Rz = f² / (8·r). Реальна Ra зазвичай вища через вібрації, знос і властивості матеріалу, тому беріть подачу з запасом.</p>
+      <div class="form">${inp("tf", "Подача f", "0.2", "мм/об")}${inp("tr", "Радіус вершини r", "0.8", "мм")}${inp("tra", "Потрібна Ra", "1.6", "мкм")}</div>
+      <div id="fout"></div>
+
+      <details class="card"><summary>Способи обробки: яку Ra можна отримати</summary><div class="tscroll" style="max-height:none"><table class="gtab"><thead><tr><th>Обробка</th><th>Ra, мкм</th></tr></thead><tbody>${
+        RG.PROCESSES.map(([n, a, b]) => `<tr><td>${n}</td><td>${f2(a)}–${f2(b)}</td></tr>`).join("")}</tbody></table></div></details>
+      <details class="card"><summary>Яка шорсткість потрібна елементам деталі</summary><div class="tscroll" style="max-height:none"><table class="gtab"><thead><tr><th>Елемент</th><th>Ra, мкм</th><th>Примітка</th></tr></thead><tbody>${
+        RG.FEATURES.map(([n, r, t]) => `<tr><td>${n}</td><td>${r}</td><td>${t}</td></tr>`).join("")}</tbody></table></div></details>
+      <details class="card"><summary>Класи шорсткості: ∇ за ГОСТ 2789 та ISO N</summary><div class="tscroll" style="max-height:none"><table class="gtab"><thead><tr><th>Клас ∇</th><th>Нормована величина, мкм</th></tr></thead><tbody>${
+        RG.GOST_CLASSES.map(([c, t]) => `<tr><td>∇${c}</td><td>${t}</td></tr>`).join("")}</tbody></table>
+        <table class="gtab" style="margin-top:14px"><thead><tr><th>Клас ISO N</th><th>Ra, мкм</th></tr></thead><tbody>${RG.ISO_N.map(([n, r]) => `<tr><td>N${n}</td><td>${r}</td></tr>`).join("")}</tbody></table></div></details>
+      <div class="card"><h3>Як читати позначення шорсткості на кресленні</h3><dl class="defs">
+        <dt>Знак √ (галочка)</dt><dd>Основний знак. Якщо біля нього стоїть значення, наприклад Ra 1,6, то це найбільше допустиме середнє арифметичне відхилення профілю.</dd>
+        <dt>Знак з полицею</dt><dd>Поверхню потрібно обробити зі зніманням матеріалу (точінням, фрезеруванням, шліфуванням тощо) до вказаної шорсткості.</dd>
+        <dt>Знак з колом</dt><dd>Поверхню залишають без зняття матеріалу: як у прокаті, поковці чи відливці. Шорсткість при цьому не перевіряють.</dd>
+        <dt>Знак у кутку креслення</dt><dd>«Решта поверхонь»: значення діє для всіх поверхонь, де шорсткість не вказана окремо.</dd>
+        <dt>Ra і Rz</dt><dd><b>Ra</b> — середнє арифметичне відхилення профілю, найуживаніший показник. <b>Rz</b> — висота нерівностей за десятьма точками (за ISO 4287 — найбільша висота профілю); чутливіша до окремих подряпин. Для переходу беруть Rz ≈ 4·Ra, але це орієнтовно.</dd>
+        <dt>Класи ∇</dt><dd>Старі класи за ГОСТ 2789-73 і шкала ISO N нині замінені прямим записом Ra/Rz, але на старих кресленнях трапляються часто.</dd></dl></div>
+      <p class="muted small">Усі значення довідкові й орієнтовні: співвідношення Ra та Rz залежить від виду обробки. Вимоги до відповідальних поверхонь беріть з креслення й чинних стандартів (ISO 4287, ISO 4288, ISO 1302, ГОСТ 2789).</p>`;
+    const showErr = (id, e) => { $("#" + id).innerHTML = `<div class="error">${esc(e.message)}</div>`; };
+    const calcR = () => {
+      try {
+        const kind = kinds.find((k) => k[0] === val("rk"))[1], v = num("rv", "Значення"), ra = RG.toRa(kind, v), r = RG.fromRa(ra);
+        const procs = RG.PROCESSES.filter(([, a, b]) => ra >= a - 1e-9 && ra <= b + 1e-9).map((x) => x[0]);
+        $("#rout").innerHTML = `<div class="htiles"><div class="htile"><span>Ra, мкм</span><b>${f2(r.Ra)}</b></div><div class="htile"><span>Rz ≈, мкм</span><b>${f2(r.Rz)}</b></div>
+          <div class="htile"><span>Клас ∇ (ГОСТ 2789)</span><b>∇${r.cls}</b></div><div class="htile"><span>Клас ISO N</span><b>${r.n ? "N" + r.n : "—"}</b></div></div>`
+          + `<div class="card"><h3>Чим можна отримати Ra ${f2(ra)}</h3>${procs.length ? `<p>${procs.join("; ")}.</p>` : "<p>У таблиці способів такої шорсткості немає.</p>"}</div>`
+          + (kind === "cls" ? `<p class="muted small">Для класу ∇${Math.round(v)} показано верхню межу шорсткості.</p>` : "");
+      } catch (e) { showErr("rout", e); }
+    };
+    const calcT = () => {
+      try {
+        const d = num("td", "Номінальний розмір"), T = C.getIT(d, val("tg"), db);
+        if (!(T > 0)) throw new Error("Для цього розміру й квалітету допуск не визначено");
+        const n = RG.stdBelow(0.05 * T), fine = RG.stdBelow(0.025 * T), coarse = RG.stdBelow(0.1 * T);
+        $("#tout").innerHTML = card(`Ø${g(d)} IT${val("tg")}: допуск ${g(T, 1)} мкм`, [["Рекомендована Ra (≈ 0,05·IT)", `не більше ${f2(n)} мкм`], ["Для підвищеної точності", `не більше ${f2(fine)} мкм`], ["Для менш відповідальних поверхонь", `не більше ${f2(coarse)} мкм`]]);
+      } catch (e) { showErr("tout", e); }
+    };
+    const calcF = () => {
+      try {
+        const f = num("tf", "Подача"), r = num("tr", "Радіус вершини"), ra = num("tra", "Потрібна Ra");
+        $("#fout").innerHTML = card("Результат", [["Теоретична Ra при заданій подачі", `${f2(RG.turnRa(f, r))} мкм`], ["Теоретична Rz при заданій подачі", `${f2(RG.turnRz(f, r))} мкм`],
+          [`Найбільша подача для Ra ${f2(ra)} мкм`, `${f2(RG.feedForRa(ra, r))} мм/об`]]);
+      } catch (e) { showErr("fout", e); }
+    };
+    $("#rk").addEventListener("change", calcR); $("#rv").addEventListener("input", calcR);
+    app.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => { $("#rk").value = kinds[0][0]; $("#rv").value = b.dataset.v; calcR(); }));
+    $("#td").addEventListener("input", calcT); $("#tg").addEventListener("change", calcT);
+    ["tf", "tr", "tra"].forEach((id) => $("#" + id).addEventListener("input", calcF));
+    calcR(); calcT(); calcF();
+  },
 };
 
 // ---------- головна сторінка ----------
@@ -457,7 +526,7 @@ const stepSvg = (icon, first, last) => `<div class="s-col">
   <i class="cl${last ? " off" : ""}"></i></div>`;
 
 // Кнопки-«пілюлі» під заголовком на головній: [калькулятор, підпис]
-const HERO_TAGS = [["tol", "Допуски"], ["it", "Допуски IT"], ["fit", "Посадки"], ["cut", "Режими різання"], ["hard", "Твердість"], ["cnc", "Фаски ЧПК"], ["thread", "Різьби"], ["gcode", "G-код"]];
+const HERO_TAGS = [["tol", "Допуски"], ["it", "Допуски IT"], ["fit", "Посадки"], ["cut", "Режими різання"], ["hard", "Твердість"], ["cnc", "Фаски ЧПК"], ["thread", "Різьби"], ["gcode", "G-код"], ["rough", "Шорсткість"]];
 const two = (i) => String(i + 1).padStart(2, "0");
 
 function buildRuler() {
